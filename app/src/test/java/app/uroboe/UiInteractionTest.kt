@@ -122,6 +122,30 @@ class UiInteractionTest {
     }
 
     @Test
+    fun home_otherMenu_coverToggleIsReachable() {
+        // v0.10.1：「その他」から自動カバーのオン/オフが切り替えられること
+        var toggled = false
+        composeRule.setContent {
+            UroboeTheme {
+                SingleScreen(
+                    data = StoreData(TestFixtures.sampleMemos()),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
+                    onMoveToActive = {}, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                    onWipe = {}, onAbout = {}, onExport = {},
+                    coverEnabled = true,
+                    onToggleCover = { toggled = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("その他").performClick()
+        composeRule.onNodeWithText("自動カバー：オン（タップでオフ）").assertIsDisplayed().performClick()
+        assertTrue(toggled)
+    }
+
+    @Test
     fun write_autoSave_createUpdateDiscard() {
         val created = mutableListOf<String>()
         val updated = mutableListOf<Pair<Long, String>>()

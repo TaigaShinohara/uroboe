@@ -39,6 +39,14 @@ class CoverTest {
     }
 
     @Test
+    fun rerollChangesDesign() {
+        // v0.10.1：［別のデザインにする］（coverSeed を進める）とデザインが変わること
+        val specs = (0..7).map { CoverLogic.specFor(42L, "洗濯機の掃除", it) }
+        val distinct = specs.map { Triple(it.colorIndex, it.pattern, it.scaleVariant) }.distinct()
+        assertTrue("ずらすと複数のデザインに変わる", distinct.size >= 3)
+    }
+
+    @Test
     fun glyphIsFirstLetterOrDigit() {
         assertEquals("旅", CoverLogic.specFor(1L, "旅行の持ち物").glyph)
         assertEquals("3", CoverLogic.specFor(1L, "3月の予定").glyph)

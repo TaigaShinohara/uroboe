@@ -414,6 +414,22 @@ class MemoStoreTest {
     }
 
     @Test
+    fun coverSettingsPersistAcrossReload() {
+        // v0.10.1：カバーのデザインずらしと全体オン/オフが再読み込みでも残ること
+        val dir = tmpDir.newFolder("cover_settings")
+        val store = MemoStore(dir)
+        val memo = store.addMemo("洗濯機の掃除")
+        store.rerollCover(memo.id)
+        store.rerollCover(memo.id)
+        store.setCoverEnabled(false)
+        assertEquals(false, store.coverEnabled.value)
+
+        val reloaded = MemoStore(dir)
+        assertEquals(2, reloaded.data.value.memos.first { it.id == memo.id }.coverSeed)
+        assertEquals(false, reloaded.coverEnabled.value)
+    }
+
+    @Test
     fun attachmentOnlyMemoTitleFallsBackToFileName() {
         val memo = Memo(
             id = 1L, body = "", createdAt = 1L,
