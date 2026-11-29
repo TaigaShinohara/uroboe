@@ -299,6 +299,40 @@ class ScreenshotTest {
     }
 
     /**
+     * v0.10.0：自動カバーのバラエティ。題名の違うメモ6件分のカバーを並べ、
+     * 色・模様・頭文字がバラける見た目をゴールデンで固定する。
+     */
+    @Test
+    fun covers_variety() {
+        val titles = listOf(
+            "旅行の持ち物を確認する", "パスポートの更新", "ギターの練習",
+            "買い物リスト", "読みたい本メモ", "病院の予約をする",
+        )
+        composeRule.setContent {
+            AppShell {
+                androidx.compose.foundation.layout.Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    modifier = androidx.compose.ui.Modifier.padding(12.dp),
+                ) {
+                    titles.forEachIndexed { i, t ->
+                        CoverArt(
+                            Memo(
+                                id = (i + 1).toLong(),
+                                body = t,
+                                createdAt = TestFixtures.NOW,
+                                lastReviewedAt = TestFixtures.NOW,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        capture("covers_variety")
+        assertNodeHealthy("旅")
+        assertNodeHealthy("病")
+    }
+
+    /**
      * v0.9.0：編集画面に添付ボタンとブロック（チェック／カウンター）が
      * 並び、潰れていないことを確かめる。
      */
