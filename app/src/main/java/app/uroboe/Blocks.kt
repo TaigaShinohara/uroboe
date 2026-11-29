@@ -1,0 +1,696 @@
+package app.uroboe
+
+import android.media.MediaPlayer
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import java.io.File
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+
+/** v0.9.0：ホームのカードに出すブロック要約チップ（最大3つ）。 */
+@Composable
+fun BlockSummaryChips(memo: Memo) {
+    if (memo.blocks.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (block in memo.blocks.take(3)) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Palette.AccentBg)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    block.summary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.Accent,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (memo.blocks.size > 3) {
+            Text(
+                "＋${memo.blocks.size - 3}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Palette.InkSoft,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+private val blockFieldStyle = TextStyle(fontSize = 15.sp, color = Palette.Ink, lineHeight = 22.sp)
+private val blockHintColor = Palette.InkSoft
+
+@Composable
+private fun BlockTextField(
+    value: String,
+    placeholder: String,
+    onChange: (String) -> Unit,
+    bold: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = { onChange(it.take(500)) },
+        textStyle = if (bold) blockFieldStyle.copy(fontWeight = FontWeight.Bold) else blockFieldStyle,
+        cursorBrush = SolidColor(Palette.Accent),
+        modifier = modifier,
+        decorationBox = { inner ->
+            if (value.isEmpty()) {
+                Text(placeholder, fontSize = 15.sp, color = blockHintColor)
+            }
+            inner()
+        },
+    )
+}
+
+/** v0.9.0：ブロック1個の外枠（種別ラベル＋削除）。 */
+@Composable
+private fun BlockShell(
+    block: MemoBlock,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Palette.CardWhite)
+            .border(1.dp, Palette.Line, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                MemoLogic.blockTypeLabel(block.type),
+                style = MaterialTheme.typography.titleSmall,
+                color = Palette.Accent,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDelete) {
+                Text("削除", color = Palette.Orange, fontSize = 12.5.sp)
+            }
+        }
+        content()
+    }
+}
+
+/**
+ * v0.9.0：メモ内ブロックの編集セクション一式。
+ * 追加は下部のボタンから種類を選ぶ。各ブロックの状態変更は即座に保存される。
+ */
+@Composable
+fun BlocksSection(
+    memo: Memo,
+    fileFor: (Attachment) -> File?,
+    onBlocksChange: (List<MemoBlock>) -> Unit,
+    onPickPlayerMedia: (String) -> Unit,
+    onOpenAttachment: (Attachment) -> Unit,
+    onNewBlockId: () -> String,
+) {
+    val blocks = memo.blocks
+    fun change(updated: MemoBlock) {
+        onBlocksChange(blocks.map { if (it.id == updated.id) updated else it })
+    }
+    Column {
+        for (block in blocks) {
+            BlockShell(block = block, onDelete = { onBlocksChange(blocks.filterNot { it.id == block.id }) }) {
+                BlockEditor(
+                    block = block,
+                    memo = memo,
+                    fileFor = fileFor,
+                    onChange = ::change,
+                    onPickPlayerMedia = onPickPlayerMedia,
+                    onOpenAttachment = onOpenAttachment,
+                )
+            }
+        }
+        // 追加ボタン（種類メニュー）
+        var menuOpen by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) {
+                Text("＋ ブロックを追加", color = Palette.Accent)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                for (type in BlockType.entries) {
+                    DropdownMenuItem(
+                        text = { Text(MemoLogic.blockTypeLabel(type)) },
+                        onClick = {
+                            menuOpen = false
+                            onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockEditor(
+    block: MemoBlock,
+    memo: Memo,
+    fileFor: (Attachment) -> File?,
+    onChange: (MemoBlock) -> Unit,
+    onPickPlayerMedia: (String) -> Unit,
+    onOpenAttachment: (Attachment) -> Unit,
+) {
+    when (block.type) {
+        BlockType.CHECK -> CheckBlockEditor(block, onChange)
+        BlockType.TOGGLE -> ToggleBlockEditor(block, onChange)
+        BlockType.TABS -> TabsBlockEditor(block, onChange)
+        BlockType.CARD -> CardBlockEditor(block, onChange)
+        BlockType.COUNTER -> CounterBlockEditor(block, onChange)
+        BlockType.CALENDAR -> CalendarBlockEditor(block, onChange)
+        BlockType.CELLS -> CellsBlockEditor(block, onChange)
+        BlockType.PLAYER -> PlayerBlockEditor(block, memo, fileFor, onChange, onPickPlayerMedia, onOpenAttachment)
+    }
+}
+
+@Composable
+private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Column {
+        block.items.forEachIndexed { index, item ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = item.checked,
+                    onCheckedChange = { checked ->
+                        onChange(block.copy(items = block.items.mapIndexed { i, it ->
+                            if (i == index) it.copy(checked = checked) else it
+                        }))
+                    },
+                    colors = CheckboxDefaults.colors(checkedColor = Palette.Accent),
+                )
+                BlockTextField(
+                    value = item.text,
+                    placeholder = "項目",
+                    onChange = { v ->
+                        onChange(block.copy(items = block.items.mapIndexed { i, it ->
+                            if (i == index) it.copy(text = v) else it
+                        }))
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
+                }) { Text("×", color = Palette.InkSoft) }
+            }
+        }
+        TextButton(onClick = { onChange(block.copy(items = block.items + CheckItem(""))) }) {
+            Text("＋ 項目を追加", color = Palette.Accent, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun ToggleBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BlockTextField(
+            value = block.title,
+            placeholder = "ラベル（例：買った？）",
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = block.switchOn,
+            onCheckedChange = { onChange(block.copy(switchOn = it)) },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Palette.CardWhite,
+                checkedTrackColor = Palette.Accent,
+            ),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (block.switchOn) "ON" else "OFF",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (block.switchOn) Palette.Accent else Palette.InkSoft,
+        )
+    }
+}
+
+@Composable
+private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    val selected = block.selectedTab.coerceIn(0, (block.tabs.size - 1).coerceAtLeast(0))
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            block.tabs.forEachIndexed { index, tab ->
+                val isSel = index == selected
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isSel) Palette.Accent else Palette.AccentBg)
+                        .clickable { onChange(block.copy(selectedTab = index)) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        tab.title.ifBlank { "タブ${index + 1}" },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSel) Palette.CardWhite else Palette.Accent,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (block.tabs.size < 5) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
+                        .clickable {
+                            onChange(block.copy(
+                                tabs = block.tabs + TabItem("タブ${block.tabs.size + 1}"),
+                                selectedTab = block.tabs.size,
+                            ))
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("＋", style = MaterialTheme.typography.labelLarge, color = Palette.InkSoft)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        val tab = block.tabs.getOrNull(selected)
+        if (tab != null) {
+            BlockTextField(
+                value = tab.title,
+                placeholder = "タブの名前",
+                bold = true,
+                onChange = { v ->
+                    onChange(block.copy(tabs = block.tabs.mapIndexed { i, t ->
+                        if (i == selected) t.copy(title = v) else t
+                    }))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            BlockTextField(
+                value = tab.text,
+                placeholder = "このタブの中身",
+                onChange = { v ->
+                    onChange(block.copy(tabs = block.tabs.mapIndexed { i, t ->
+                        if (i == selected) t.copy(text = v) else t
+                    }))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (block.tabs.size > 1) {
+                TextButton(onClick = {
+                    val next = block.tabs.filterIndexed { i, _ -> i != selected }
+                    onChange(block.copy(tabs = next, selectedTab = 0))
+                }) { Text("このタブを削除", color = Palette.Orange, fontSize = 12.5.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.AccentBg)
+            .padding(12.dp),
+    ) {
+        BlockTextField(
+            value = block.title,
+            placeholder = "カードの題",
+            bold = true,
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(4.dp))
+        BlockTextField(
+            value = block.text,
+            placeholder = "カードの中身",
+            onChange = { onChange(block.copy(text = it)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        BlockTextField(
+            value = block.title,
+            placeholder = "何を数える？",
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(onClick = { onChange(block.copy(count = (block.count - 1).coerceAtLeast(-999))) }) {
+            Text("−", fontSize = 18.sp, color = Palette.Ink)
+        }
+        Text(
+            "${block.count}",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            color = Palette.Accent,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(64.dp),
+        )
+        OutlinedButton(onClick = { onChange(block.copy(count = (block.count + 1).coerceAtMost(9999))) }) {
+            Text("＋", fontSize = 18.sp, color = Palette.Ink)
+        }
+    }
+}
+
+@Composable
+private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    val selected = remember(block.selectedDate) {
+        runCatching { block.selectedDate?.let { LocalDate.parse(it) } }.getOrNull()
+    }
+    var month by remember(block.id) {
+        mutableStateOf(YearMonth.from(selected ?: LocalDate.now()))
+    }
+    val formatter = remember { DateTimeFormatter.ofPattern("yyyy年M月") }
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", fontSize = 20.sp, color = Palette.Accent) }
+            Text(
+                month.format(formatter),
+                style = MaterialTheme.typography.titleMedium,
+                color = Palette.Ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", fontSize = 20.sp, color = Palette.Accent) }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            for (dow in listOf("日", "月", "火", "水", "木", "金", "土")) {
+                Text(
+                    dow,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.InkSoft,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        val firstDay = month.atDay(1)
+        // 日曜始まり：DayOfWeek は月=1..日=7 なので日曜は 0 へ寄せる
+        val leadBlanks = firstDay.dayOfWeek.value % 7
+        val days = (1..month.lengthOfMonth()).toList()
+        val cells: List<Int?> = List(leadBlanks) { null } + days
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                for (cell in week) {
+                    if (cell == null) {
+                        Spacer(Modifier.weight(1f).height(38.dp))
+                    } else {
+                        val date = month.atDay(cell)
+                        val isSel = date == selected
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (isSel) Palette.Accent else Palette.Paper)
+                                .clickable {
+                                    onChange(block.copy(selectedDate = date.toString()))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "$cell",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isSel) Palette.CardWhite else Palette.Ink,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+                if (week.size < 7) {
+                    repeat(7 - week.size) { Spacer(Modifier.weight(1f).height(38.dp)) }
+                }
+            }
+        }
+        if (selected != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "選んだ日：${selected.year}/${selected.monthValue}/${selected.dayOfMonth}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.Accent,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onChange(block.copy(selectedDate = null)) }) {
+                    Text("外す", color = Palette.Orange, fontSize = 12.5.sp)
+                }
+            }
+        } else {
+            Text(
+                "日をタップすると、その日を選べます",
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.InkSoft,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    val rows = block.cells
+    val cols = rows.maxOfOrNull { it.size } ?: 0
+    Column {
+        rows.forEachIndexed { r, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEachIndexed { c, cell ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .padding(vertical = 2.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, Palette.Line, RoundedCornerShape(6.dp))
+                            .background(Palette.Paper)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        BlockTextField(
+                            value = cell,
+                            placeholder = "",
+                            onChange = { v ->
+                                onChange(block.copy(cells = rows.mapIndexed { ri, rrow ->
+                                    if (ri == r) rrow.mapIndexed { ci, cv -> if (ci == c) v else cv } else rrow
+                                }))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        Row {
+            if (rows.size < 8) {
+                TextButton(onClick = {
+                    onChange(block.copy(cells = rows + listOf(List(cols.coerceAtLeast(1)) { "" })))
+                }) { Text("＋ 行", color = Palette.Accent, fontSize = 13.sp) }
+            }
+            if (cols in 1..3) {
+                TextButton(onClick = {
+                    onChange(block.copy(cells = rows.map { it + "" }))
+                }) { Text("＋ 列", color = Palette.Accent, fontSize = 13.sp) }
+            }
+            if (rows.size > 1) {
+                TextButton(onClick = {
+                    onChange(block.copy(cells = rows.dropLast(1)))
+                }) { Text("− 行", color = Palette.InkSoft, fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerBlockEditor(
+    block: MemoBlock,
+    memo: Memo,
+    fileFor: (Attachment) -> File?,
+    onChange: (MemoBlock) -> Unit,
+    onPickPlayerMedia: (String) -> Unit,
+    onOpenAttachment: (Attachment) -> Unit,
+) {
+    val attachment = memo.attachments.firstOrNull { it.id == block.attachmentId }
+    Column {
+        BlockTextField(
+            value = block.title,
+            placeholder = "プレイヤーの名前（任意）",
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        if (attachment == null) {
+            OutlinedButton(
+                onClick = { onPickPlayerMedia(block.id) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("音声・動画ファイルを選ぶ", color = Palette.Accent)
+            }
+            Text(
+                "選んだファイルは添付としてこのメモに保存されます",
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.InkSoft,
+            )
+        } else {
+            Text(
+                attachment.fileName,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.Ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            val file = fileFor(attachment)
+            when {
+                attachment.isAudio && file != null -> AudioPlayerControls(file)
+                attachment.isVideo && file != null -> VideoPlayerView(file)
+                else -> OutlinedButton(
+                    onClick = { onOpenAttachment(attachment) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("開いて再生する", color = Palette.Accent) }
+            }
+            TextButton(onClick = { onPickPlayerMedia(block.id) }) {
+                Text("別のファイルに変える", color = Palette.InkSoft, fontSize = 12.5.sp)
+            }
+        }
+    }
+}
+
+/** v0.9.0：音声プレイヤー（再生／一時停止＋シークバー）。 */
+@Composable
+private fun AudioPlayerControls(file: File) {
+    var player by remember(file.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
+    var playing by remember(file.absolutePath) { mutableStateOf(false) }
+    var positionMs by remember(file.absolutePath) { mutableIntStateOf(0) }
+    var durationMs by remember(file.absolutePath) { mutableIntStateOf(0) }
+
+    DisposableEffect(file.absolutePath) {
+        val mp = runCatching {
+            MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+            }
+        }.getOrNull()
+        player = mp
+        durationMs = mp?.duration?.coerceAtLeast(0) ?: 0
+        mp?.setOnCompletionListener {
+            playing = false
+            positionMs = 0
+            runCatching { it.seekTo(0) }
+        }
+        onDispose {
+            runCatching { mp?.release() }
+            player = null
+        }
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            positionMs = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0)
+            delay(300)
+        }
+    }
+    fun fmt(ms: Int): String {
+        val s = ms / 1000
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = {
+            val mp = player ?: return@OutlinedButton
+            if (playing) {
+                mp.pause(); playing = false
+            } else {
+                mp.start(); playing = true
+            }
+        }) {
+            Text(if (playing) "❚❚" else "▶", fontSize = 16.sp, color = Palette.Accent)
+        }
+        Spacer(Modifier.width(10.dp))
+        Slider(
+            value = if (durationMs > 0) positionMs.toFloat() / durationMs else 0f,
+            onValueChange = { frac ->
+                val mp = player ?: return@Slider
+                if (durationMs > 0) {
+                    val target = (frac * durationMs).toInt()
+                    runCatching { mp.seekTo(target) }
+                    positionMs = target
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "${fmt(positionMs)} / ${fmt(durationMs)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.InkSoft,
+        )
+    }
+}
+
+/** v0.9.0：動画プレイヤー（VideoView＋標準コントローラー）。 */
+@Composable
+private fun VideoPlayerView(file: File) {
+    AndroidView(
+        factory = { ctx ->
+            VideoView(ctx).apply {
+                val controller = MediaController(ctx)
+                controller.setAnchorView(this)
+                setMediaController(controller)
+                setVideoPath(file.absolutePath)
+            }
+        },
+        modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Ink),
+    )
+}

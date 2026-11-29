@@ -2,12 +2,16 @@ package app.uroboe
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -133,6 +137,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -312,6 +317,8 @@ fun UroboeApp(store: MemoStore) {
     var isStarted by remember { mutableStateOf(true) }
 
     var writeOpen by rememberSaveable { mutableStateOf(false) }
+    // v0.9.0：書く画面で作られたメモのID（添付・ブロックの即時保存に必要なので App 側で持つ）
+    var writeMemoId by rememberSaveable { mutableStateOf<Long?>(null) }
     var detailId by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmWipe by rememberSaveable { mutableStateOf(false) }
@@ -400,10 +407,40 @@ fun UroboeApp(store: MemoStore) {
             )
             // v0.5.1：保存ボタンは廃止し、書く画面も自動保存にした（詳細画面と同方式）
             1 -> WriteScreen(
-                onDismiss = { writeOpen = false; now = store.effectiveNow() },
+                createdId = writeMemoId,
+                onCreatedIdChange = { writeMemoId = it },
+                createdMemo = writeMemoId?.let { id -> data.memos.firstOrNull { it.id == id } },
+                onDismiss = { writeOpen = false; writeMemoId = null; now = store.effectiveNow() },
                 onCreate = { body -> store.addMemo(body).id },
                 onUpdate = { id, body -> store.editBody(id, body, null, null) },
                 onDiscardNew = { id -> store.deleteNow(id) },
+                attachmentFile = { att -> store.attachmentFile(att) },
+                onImportAttachments = { id, uris ->
+                    val imported = importUris(context, store, id, uris)
+                    if (imported.size < uris.size) {
+                        store.postNotice("一部のファイルは添付できませんでした（上限10件・25MBまで）")
+                    }
+                    now = store.effectiveNow()
+                },
+                onRemoveAttachment = { id, att -> store.removeAttachment(id, att.id) },
+                onOpenAttachment = { att -> openAttachment(context, store.attachmentFile(att), att.mimeType) },
+                onBlocksChange = { id, blocks -> store.updateBlocks(id, blocks) },
+                onNewBlockId = { store.newBlockId() },
+                onImportPlayerMedia = { id, blockId, uris ->
+                    val imported = importUris(context, store, id, uris)
+                    val att = imported.firstOrNull()
+                    if (att == null) {
+                        store.postNotice("ファイルを添付できませんでした（上限10件・25MBまで）")
+                    } else {
+                        val memo = store.data.value.memos.firstOrNull { it.id == id }
+                        if (memo != null) {
+                            store.updateBlocks(id, memo.blocks.map { b ->
+                                if (b.id == blockId) b.copy(attachmentId = att.id) else b
+                            })
+                        }
+                    }
+                    now = store.effectiveNow()
+                },
             )
             // key=2 は詳細、key=3 はホーム。詳細が無い間はどちらもホームを表示する
             // （v0.6.0 の不具合：key=3 の受け皿が無く、起動直後のホームが真っ白になった）
@@ -416,6 +453,33 @@ fun UroboeApp(store: MemoStore) {
                 now = store.effectiveNow()
             },
             onEdit = { body, q, a -> store.editBody(detailMemo.id, body, q, a) },
+            attachmentFile = { att -> store.attachmentFile(att) },
+            onImportAttachments = { uris ->
+                val imported = importUris(context, store, detailMemo.id, uris)
+                if (imported.size < uris.size) {
+                    store.postNotice("一部のファイルは添付できませんでした（上限10件・25MBまで）")
+                }
+                now = store.effectiveNow()
+            },
+            onRemoveAttachment = { att -> store.removeAttachment(detailMemo.id, att.id) },
+            onOpenAttachment = { att -> openAttachment(context, store.attachmentFile(att), att.mimeType) },
+            onBlocksChange = { blocks -> store.updateBlocks(detailMemo.id, blocks) },
+            onNewBlockId = { store.newBlockId() },
+            onImportPlayerMedia = { blockId, uris ->
+                val imported = importUris(context, store, detailMemo.id, uris)
+                val att = imported.firstOrNull()
+                if (att == null) {
+                    store.postNotice("ファイルを添付できませんでした（上限10件・25MBまで）")
+                } else {
+                    val memo = store.data.value.memos.firstOrNull { it.id == detailMemo.id }
+                    if (memo != null) {
+                        store.updateBlocks(detailMemo.id, memo.blocks.map { b ->
+                            if (b.id == blockId) b.copy(attachmentId = att.id) else b
+                        })
+                    }
+                }
+                now = store.effectiveNow()
+            },
             onWillDo = {
                 val snapshot = detailMemo
                 store.setWillDo(detailMemo.id)
@@ -485,6 +549,7 @@ fun UroboeApp(store: MemoStore) {
                     now = now,
                     saveFailed = lastSaveFailed,
                     reunion = reunion,
+                    attachmentFile = { att -> store.attachmentFile(att) },
                     onReunionRestart = { memo ->
                         store.restartCurve(memo.id)
                         now = store.effectiveNow()
@@ -652,8 +717,9 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.8.2\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.9.0\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
+                        "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。\n\n" +
                         "アプリを削除（アンインストール）すると、メモもすべて消えます。大事なメモは、画面いちばん下の「その他」→「データを書き出す」から控えを取っておけます。"
                 )
@@ -943,6 +1009,7 @@ private fun ReunionCard(
     onLongClick: () -> Unit,
     onRestart: () -> Unit,
     onDismiss: () -> Unit,
+    attachmentFile: (Attachment) -> File? = { null },
 ) {
     val memo = reunion.memo
     MemoCardShell(
@@ -987,6 +1054,9 @@ private fun ReunionCard(
             style = MaterialTheme.typography.bodySmall,
             color = Palette.InkSoft,
         )
+        // v0.9.0：再会カードでも添付とブロック要約を見せる
+        HomeAttachmentPreview(memo, attachmentFile)
+        BlockSummaryChips(memo)
         Spacer(Modifier.height(8.dp))
         // v0.8.0（M3 Expressive 試行①）：2つの操作をつながったボタングループにする
         ExpressiveActionGroup(
@@ -1056,6 +1126,8 @@ fun SingleScreen(
     now: Long,
     saveFailed: Boolean,
     reunion: MemoLogic.Reunion? = null,
+    // v0.9.0：添付の実ファイル解決（テストでは差し替え可能）
+    attachmentFile: (Attachment) -> File? = { null },
     onReunionRestart: (Memo) -> Unit = {},
     onReunionDismiss: (Memo) -> Unit = {},
     onOpenDetail: (Long) -> Unit,
@@ -1143,6 +1215,7 @@ fun SingleScreen(
                         onLongClick = { openMenu(reunion.memo) },
                         onRestart = { onReunionRestart(reunion.memo) },
                         onDismiss = { onReunionDismiss(reunion.memo) },
+                        attachmentFile = attachmentFile,
                     )
                 }
             }
@@ -1233,6 +1306,9 @@ fun SingleScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            // v0.9.0：添付プレビューとブロック要約
+                            HomeAttachmentPreview(memo, attachmentFile)
+                            BlockSummaryChips(memo)
                     }
                 }
             }
@@ -1299,6 +1375,9 @@ fun SingleScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            // v0.9.0：添付プレビューとブロック要約
+                            HomeAttachmentPreview(memo, attachmentFile)
+                            BlockSummaryChips(memo)
                     }
                 }
             }
@@ -1384,18 +1463,60 @@ fun SingleScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WriteScreen(
+    // v0.9.0：作成済みメモのIDと実体は App 側が持つ（添付・ブロックを即時保存するため）
+    createdId: Long?,
+    onCreatedIdChange: (Long?) -> Unit,
+    createdMemo: Memo?,
     onDismiss: () -> Unit,
     onCreate: (String) -> Long,
     onUpdate: (Long, String) -> Unit,
     onDiscardNew: (Long) -> Unit,
+    attachmentFile: (Attachment) -> java.io.File? = { null },
+    onImportAttachments: (Long, List<Uri>) -> Unit = { _, _ -> },
+    onRemoveAttachment: (Long, Attachment) -> Unit = { _, _ -> },
+    onOpenAttachment: (Attachment) -> Unit = {},
+    onBlocksChange: (Long, List<MemoBlock>) -> Unit = { _, _ -> },
+    onNewBlockId: () -> String = { "b0" },
+    onImportPlayerMedia: (Long, String, List<Uri>) -> Unit = { _, _, _ -> },
 ) {
     var body by rememberSaveable { mutableStateOf("") }
     // v0.5.1：自動保存。最初の入力でメモを作り、以後はその場で更新する。
     // 全部消したら作りかけのメモも消す（＝実質なかったことになる）。戻る操作はそのまま確定。
-    var createdId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // v0.9.0：添付やブロックがあるメモは、本文が空でも消さない（添付だけのメモも成立させる）。
     BackHandler { onDismiss() }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+
+    fun ensureMemo(): Long {
+        val existing = createdId
+        if (existing != null) return existing
+        val id = onCreate(body)
+        onCreatedIdChange(id)
+        return id
+    }
+
+    // v0.9.0：写真ピッカー／ファイルピッカー／プレイヤー用ピッカー
+    var pendingPlayerBlockId by remember { mutableStateOf<String?>(null) }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportAttachments(ensureMemo(), uris)
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportAttachments(ensureMemo(), uris)
+    }
+    val playerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val blockId = pendingPlayerBlockId
+        pendingPlayerBlockId = null
+        if (uris.isNotEmpty() && blockId != null) {
+            onImportPlayerMedia(ensureMemo(), blockId, uris)
+        }
+    }
+
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding()
@@ -1415,7 +1536,7 @@ fun WriteScreen(
                 ),
             )
             Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -1429,15 +1550,18 @@ fun WriteScreen(
                         // v0.7.2（S-5）：保存する文字列と画面に出ている文字列を一致させる（trim は空判定にだけ使う）
                         val id = createdId
                         if (text.isNotBlank()) {
-                            if (id == null) createdId = onCreate(text) else onUpdate(id, text)
+                            if (id == null) onCreatedIdChange(onCreate(text)) else onUpdate(id, text)
                         } else if (id != null) {
-                            onDiscardNew(id)
-                            createdId = null
+                            val memo = createdMemo
+                            if (memo == null || (memo.attachments.isEmpty() && memo.blocks.isEmpty())) {
+                                onDiscardNew(id)
+                                onCreatedIdChange(null)
+                            }
                         }
                     },
                     textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 27.sp),
                     cursorBrush = SolidColor(Palette.Accent),
-                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 200.dp).focusRequester(focusRequester),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 120.dp).focusRequester(focusRequester),
                     decorationBox = { inner ->
                         if (body.isEmpty()) {
                             Text("メモ", fontSize = 17.sp, color = Palette.InkSoft)
@@ -1445,6 +1569,28 @@ fun WriteScreen(
                         inner()
                     },
                 )
+                // v0.9.0：添付とブロック（メモができてから表示する）
+                val memo = createdMemo
+                if (memo != null) {
+                    Spacer(Modifier.height(10.dp))
+                    AttachmentEditorList(
+                        memo = memo,
+                        fileFor = attachmentFile,
+                        onOpen = onOpenAttachment,
+                        onRemove = { att -> onRemoveAttachment(memo.id, att) },
+                    )
+                    BlocksSection(
+                        memo = memo,
+                        fileFor = attachmentFile,
+                        onBlocksChange = { blocks -> onBlocksChange(memo.id, blocks) },
+                        onPickPlayerMedia = { blockId ->
+                            pendingPlayerBlockId = blockId
+                            playerLauncher.launch(arrayOf("audio/*", "video/*"))
+                        },
+                        onOpenAttachment = onOpenAttachment,
+                        onNewBlockId = onNewBlockId,
+                    )
+                }
             }
             // v0.7.0：残り字数の注意は、ふわっと出入りさせる（v0.7.1 U-4：減速設定時は即時）
             val reduceMotionNote = rememberReduceMotion()
@@ -1462,8 +1608,30 @@ fun WriteScreen(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
-            // v0.5：底の説明文は整理で削除した（オンボーディングで伝える）
-            Spacer(Modifier.height(12.dp))
+            // v0.9.0：添付ボタン（写真／ファイル）
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        photoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("写真を追加", color = Palette.Accent) }
+                OutlinedButton(
+                    onClick = { fileLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.weight(1f),
+                ) { Text("ファイルを追加", color = Palette.Accent) }
+            }
+            if (createdMemo == null) {
+                TextButton(
+                    onClick = { ensureMemo() },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) { Text("ブロックを追加する（チェックやカウンターなど）", color = Palette.InkSoft, fontSize = 13.sp) }
+            }
             }
         }
     }
@@ -1594,6 +1762,14 @@ fun EditScreen(
     onRequestDelete: () -> Unit,
     // v0.8.1：テスト用。true の間は操作ボタンを隠す（キーボード表示中と同じ状態を再現する）
     forceActionsHidden: Boolean = false,
+    // v0.9.0：添付とブロック
+    attachmentFile: (Attachment) -> File? = { null },
+    onImportAttachments: (List<Uri>) -> Unit = {},
+    onRemoveAttachment: (Attachment) -> Unit = {},
+    onOpenAttachment: (Attachment) -> Unit = {},
+    onBlocksChange: (List<MemoBlock>) -> Unit = {},
+    onNewBlockId: () -> String = { "b0" },
+    onImportPlayerMedia: (String, List<Uri>) -> Unit = { _, _ -> },
 ) {
     // v0.8.1：キーボードが出ている間は操作ボタンを隠し、本文の表示領域を全部使う
     // （本人の指摘「編集時にボタンがじゃま」「キーボードで下の方が見れない」への対応）
@@ -1606,6 +1782,22 @@ fun EditScreen(
     var undoStack by remember(memo.id) { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
     var lastField by remember(memo.id) { mutableStateOf(-1) }
     var lastPushAt by remember(memo.id) { mutableStateOf(0L) }
+
+    // v0.9.0：添付ピッカー（写真／ファイル／プレイヤー用メディア）
+    var pendingPlayerBlockId by remember(memo.id) { mutableStateOf<String?>(null) }
+    val photoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(9)
+    ) { uris -> if (uris.isNotEmpty()) onImportAttachments(uris) }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) onImportAttachments(uris) }
+    val playerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val blockId = pendingPlayerBlockId
+        pendingPlayerBlockId = null
+        if (uris.isNotEmpty() && blockId != null) onImportPlayerMedia(blockId, uris)
+    }
 
     val isEmptyWarning = if (memo.isQuiz) {
         // v0.7.2（S-11）：質問と答えは独立に保存されるため、警告は両方とも空のときだけ出す
@@ -1789,6 +1981,43 @@ fun EditScreen(
                     )
                     CharLimitNote(body.length)
                 }
+                // v0.9.0：添付（写真・ファイル）とブロック
+                Spacer(Modifier.height(14.dp))
+                AttachmentEditorList(
+                    memo = memo,
+                    fileFor = attachmentFile,
+                    onOpen = onOpenAttachment,
+                    onRemove = onRemoveAttachment,
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("写真を追加", color = Palette.Accent) }
+                    OutlinedButton(
+                        onClick = { fileLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("ファイルを追加", color = Palette.Accent) }
+                }
+                BlocksSection(
+                    memo = memo,
+                    fileFor = attachmentFile,
+                    onBlocksChange = onBlocksChange,
+                    onPickPlayerMedia = { blockId ->
+                        pendingPlayerBlockId = blockId
+                        playerLauncher.launch(arrayOf("audio/*", "video/*"))
+                    },
+                    onOpenAttachment = onOpenAttachment,
+                    onNewBlockId = onNewBlockId,
+                )
+                Spacer(Modifier.height(10.dp))
             }
             // v0.5：「自動で保存されます」の常駐注記は整理で削除。空の警告だけ後出しで出す
             if (isEmptyWarning) {
