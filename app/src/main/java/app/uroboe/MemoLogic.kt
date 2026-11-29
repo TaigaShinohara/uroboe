@@ -105,12 +105,14 @@ data class Memo(
     /** v0.10.1：自動カバーのデザインずらし（［別のデザインにする］で +1 される）。 */
     val coverSeed: Int = 0,
 ) {
-    val isQuiz: Boolean get() = !question.isNullOrBlank()
+    val isQuiz: Boolean get() = !question.isNullOrBlank() || !answer.isNullOrBlank()
     /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */
     val title: String
         get() {
-            val fromText = (question ?: body).lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            val fromText = (if (isQuiz) question.orEmpty() else body)
+                .lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
             if (fromText.isNotEmpty()) return fromText
+            if (isQuiz) return "クイズメモ"
             attachments.firstOrNull()?.let { return it.fileName }
             blocks.firstOrNull()?.let { b ->
                 return b.title.ifBlank { MemoLogic.blockTypeLabel(b.type) }

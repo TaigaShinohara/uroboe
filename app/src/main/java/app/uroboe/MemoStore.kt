@@ -7,6 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -24,6 +28,7 @@ data class UndoNotice(
     val text: String,
     val undoLabel: String? = null,
     val snapshot: Memo? = null,
+    val restoresCompletedMemo: Boolean = false,
 )
 
 /** Application スコープで MemoStore を共有し、画面回転時の再生成・不要I/Oを防ぐ。 */
@@ -48,11 +53,15 @@ class MemoStore(private val baseDir: File) {
     private val file = File(baseDir, "memos.json")
     private val prevFile = File(baseDir, "memos.json.prev")
     private val tmpFile = File(baseDir, "memos.json.tmp")
+    private val deletionFile = File(baseDir, "memos.json.deletion")
+    private val recoveryFiles = listOf(file, prevFile, tmpFile)
 
     /** v0.9.0：添付ファイルの実体の置き場（filesDir/attachments）。 */
     val attachmentsDir = File(baseDir, "attachments")
 
-    private var attachmentSeq: Long = 0L
+    private var lastMemoId = 0L
+    private var recoveryUncertain = false
+    @Volatile private var wipeVersion = 0L
 
     private val _data = MutableStateFlow(StoreData())
     val data: StateFlow<StoreData> = _data
@@ -119,96 +128,126 @@ class MemoStore(private val baseDir: File) {
     fun attachmentFile(attachment: Attachment): File = File(attachmentsDir, attachment.localName)
 
     private fun sweepOrphanAttachments() {
-        val referenced = _data.value.memos.flatMap { m -> m.attachments.map { it.localName } }.toSet()
+        if (recoveryUncertain) return
+        val referenced = _data.value.memos.flatMap { it.attachments }.map { it.localName }.toMutableSet()
+        val archives = baseDir.listFiles { f -> f.name.startsWith("memos.json.corrupt-") ||
+            f.name.startsWith("memos.json.skipped-") }.orEmpty()
+        for (candidate in recoveryFiles + deletionFile + archives) {
+            if (!candidate.exists()) continue
+            val parsed = parseFile(candidate) ?: return
+            if (parsed.skipped > 0) return
+            parsed.data.memos.flatMap { it.attachments }.mapTo(referenced) { it.localName }
+        }
         attachmentsDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name !in referenced) runCatching { f.delete() }
+            if (f.isFile && f.name !in referenced) f.delete()
         }
     }
 
-    private fun newAttachmentId(): String {
-        attachmentSeq++
-        val raw = (System.nanoTime() and Long.MAX_VALUE) + attachmentSeq * 131L
-        return "a" + raw.toString(36)
-    }
-
-    /** v0.9.0：ブロック等の新規ID。 */
-    fun newBlockId(): String {
-        attachmentSeq++
-        val raw = (System.nanoTime() and Long.MAX_VALUE) + attachmentSeq * 977L
-        return "b" + raw.toString(36)
-    }
+    fun newBlockId(): String = "b${UUID.randomUUID()}"
 
     /**
      * v0.9.0：添付を1件取り込む（ストリームを端末内へコピーし、メモに登録する）。
      * 上限（件数・サイズ）を超えたら null を返し、呼び出し側が知らせる。
      */
-    @Synchronized
     fun importAttachment(
         memoId: Long,
-        input: java.io.InputStream,
+        input: InputStream,
         fileName: String,
         mimeType: String,
         now: Long = effectiveNow(),
+        playerBlockId: String? = null,
     ): Attachment? {
         val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return null
         if (memo.attachments.size >= MemoLogic.MAX_ATTACHMENTS) return null
+        return importAttachmentInto(memo, input, fileName, mimeType, now, playerBlockId = playerBlockId)?.second
+    }
+
+    /** 新規下書きは、最初の添付を実際に保存できた時だけ一覧に追加する。 */
+    fun importIntoDraft(
+        body: String,
+        input: InputStream,
+        fileName: String,
+        mimeType: String,
+        now: Long = effectiveNow(),
+    ): Pair<Long, Attachment>? = importAttachmentInto(null, input, fileName, mimeType, now, body)
+
+    private fun importAttachmentInto(
+        memo: Memo?,
+        input: InputStream,
+        fileName: String,
+        mimeType: String,
+        now: Long,
+        draftBody: String = "",
+        playerBlockId: String? = null,
+    ): Pair<Long, Attachment>? {
+        val generation = wipeVersion
         val safeName = fileName.ifBlank { "ファイル" }
         val ext = safeName.substringAfterLast('.', "").lowercase()
             .filter { it.isLetterOrDigit() }.take(10)
-        val id = newAttachmentId()
+        val id = "a${UUID.randomUUID()}"
         val localName = if (ext.isNotEmpty()) "$id.$ext" else id
-        val target = File(attachmentsDir, localName)
+        val staging = File(baseDir, "$id.part")
         var size = 0L
         try {
-            FileOutputStream(target).use { out ->
+            FileOutputStream(staging).use { out ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
                     val read = input.read(buf)
                     if (read < 0) break
                     size += read
-                    if (size > MemoLogic.MAX_ATTACHMENT_BYTES) {
-                        runCatching { target.delete() }
-                        return null
-                    }
+                    if (size > MemoLogic.MAX_ATTACHMENT_BYTES) return null
                     out.write(buf, 0, read)
                 }
                 out.flush()
-                runCatching { out.fd.sync() }
+                out.fd.sync()
+            }
+            val attachment = Attachment(id, safeName, mimeType.ifBlank { "application/octet-stream" }, size, now, localName)
+            return synchronized(this) {
+                if (generation != wipeVersion) return@synchronized null
+                val current = _data.value
+                val destination = if (memo == null) {
+                    newMemo(draftBody, null, null, now, emptyList())
+                } else {
+                    current.memos.firstOrNull { it.id == memo.id } ?: return@synchronized null
+                }
+                if (destination.attachments.size >= MemoLogic.MAX_ATTACHMENTS) return@synchronized null
+                if (playerBlockId != null && (
+                    (!attachment.isAudio && !attachment.isVideo) ||
+                        destination.blocks.none { it.id == playerBlockId && it.type == BlockType.PLAYER }
+                    )) return@synchronized null
+                if (!finishPendingDeletion() || !staging.renameTo(attachmentFile(attachment))) return@synchronized null
+                val updated = destination.copy(
+                    attachments = destination.attachments + attachment,
+                    blocks = if (playerBlockId == null) destination.blocks else destination.blocks.map {
+                        if (it.id == playerBlockId) it.copy(attachmentId = id) else it
+                    },
+                    updatedAt = now,
+                )
+                val next = current.copy(memos = if (memo == null) current.memos + updated else {
+                    current.memos.map { if (it.id == memo.id) updated else it }
+                })
+                if (!save(next)) return@synchronized null
+                _data.value = next
+                destination.id to attachment
             }
         } catch (_: Exception) {
-            runCatching { target.delete() }
             return null
+        } finally {
+            staging.delete()
         }
-        val attachment = Attachment(
-            id = id,
-            fileName = safeName,
-            mimeType = mimeType.ifBlank { "application/octet-stream" },
-            sizeBytes = size,
-            addedAt = now,
-            localName = localName,
-        )
-        update({ it.copy(attachments = it.attachments + attachment, updatedAt = now) }, memoId)
-        return attachment
     }
 
-    /** v0.9.0：添付を外す（実ファイルもその場で消す。添付の取り外しに Undo は付けない）。 */
+    /** 前世代のメモから参照されている間は、起動時の掃除でも実ファイルを残す。 */
     @Synchronized
     fun removeAttachment(memoId: Long, attachmentId: String) {
         val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return
-        val target = memo.attachments.firstOrNull { it.id == attachmentId } ?: return
-        update(
-            {
-                it.copy(
-                    attachments = it.attachments.filterNot { a -> a.id == attachmentId },
-                    // プレイヤーが指していた添付が消えたら参照も外す
-                    blocks = it.blocks.map { b ->
-                        if (b.attachmentId == attachmentId) b.copy(attachmentId = null) else b
-                    },
-                )
-            },
-            memoId,
+        if (memo.attachments.none { it.id == attachmentId }) return
+        val edited = memo.copy(
+            attachments = memo.attachments.filterNot { it.id == attachmentId },
+            blocks = memo.blocks.map { if (it.attachmentId == attachmentId) it.copy(attachmentId = null) else it },
         )
-        runCatching { attachmentFile(target).delete() }
+        val next = StoreData(_data.value.memos.map { if (it.id == memoId) edited else it })
+        if (save(next)) _data.value = next
     }
 
     /** v0.9.0：ブロック一式を差し替える（編集はキー入力が続くため保存は間引く）。 */
@@ -262,6 +301,15 @@ class MemoStore(private val baseDir: File) {
 
     @Synchronized
     fun postNotice(text: String, undoLabel: String? = null, snapshot: Memo? = null) {
+        enqueueNotice(text, undoLabel, snapshot)
+    }
+
+    private fun enqueueNotice(
+        text: String,
+        undoLabel: String?,
+        snapshot: Memo?,
+        restoresCompletedMemo: Boolean = false,
+    ) {
         noticeSeq++
         // v0.7.2（R2-1）：同じメモへの新しい操作が出たら、そのメモの古い通知は破棄する。
         // 古いスナップショットの復元が、より新しい状態変更まで巻き戻してしまうのを防ぐ
@@ -275,6 +323,7 @@ class MemoStore(private val baseDir: File) {
                 text = text,
                 undoLabel = undoLabel,
                 snapshot = snapshot,
+                restoresCompletedMemo = restoresCompletedMemo,
             )
         )
         // 古いものから落とす（保持は直近 MAX_NOTICES 件まで）
@@ -295,22 +344,34 @@ class MemoStore(private val baseDir: File) {
     }
 
     @Synchronized
-    fun undoLatestNotice(): Boolean {
+    fun undoLatestNotice(expectedId: Long? = null): Boolean {
         val current = noticeStack.lastOrNull() ?: return false
+        if (expectedId != null && current.id != expectedId) return false
         val snap = current.snapshot ?: return false
+        if (!restoreSnapshot(snap, current.restoresCompletedMemo)) return false
         noticeStack.removeLast()
         _notice.value = noticeStack.lastOrNull()
-        restoreSnapshot(snap)
         return true
     }
 
     @Synchronized
-    fun addMemo(body: String, question: String? = null, answer: String? = null, now: Long = effectiveNow()): Memo {
+    fun addMemo(
+        body: String, question: String? = null, answer: String? = null,
+        now: Long = effectiveNow(), blocks: List<MemoBlock> = emptyList(),
+    ): Memo {
         advanceClockGuard(now)
+        val memo = newMemo(body, question, answer, now, blocks)
+        _data.value = _data.value.copy(memos = _data.value.memos + memo)
+        save()
+        return memo
+    }
+
+    private fun newMemo(body: String, question: String?, answer: String?, now: Long, blocks: List<MemoBlock>): Memo {
         val nanoPart = (System.nanoTime() and Long.MAX_VALUE) % 1000
         val maxExisting = _data.value.memos.maxOfOrNull { it.id } ?: 0L
-        val memo = Memo(
-            id = maxOf(now * 1000 + nanoPart, maxExisting + 1),
+        lastMemoId = maxOf(now * 1000 + nanoPart, maxExisting + 1, lastMemoId + 1)
+        return Memo(
+            id = lastMemoId,
             body = body,
             question = question,
             answer = answer,
@@ -322,10 +383,8 @@ class MemoStore(private val baseDir: File) {
             lastReviewedAt = now,
             enteredActiveAt = now,
             reunions = 0,
+            blocks = blocks,
         )
-        _data.value = _data.value.copy(memos = _data.value.memos + memo)
-        save()
-        return memo
     }
 
     @Synchronized
@@ -354,11 +413,9 @@ class MemoStore(private val baseDir: File) {
     }
 
     /** S-4：保留中の保存をその場で確定させる（画面離脱・アプリのバックグラウンド化で呼ぶ）。 */
+    @Synchronized
     fun flushPendingSave() {
-        val pending = pendingSave ?: return
-        pendingSave = null
-        pending.cancel(false)
-        synchronized(this) { save() }
+        if (pendingSave != null || deletionFile.exists()) save()
     }
 
     @Synchronized
@@ -402,9 +459,29 @@ class MemoStore(private val baseDir: File) {
     }
 
     @Synchronized
-    fun deleteNow(id: Long) {
-        _data.value = _data.value.copy(memos = _data.value.memos.filterNot { it.id == id })
-        save()
+    fun deleteNow(id: Long): Boolean = deleteMemo(id, null)
+
+    @Synchronized
+    fun discardEmptyDraft(id: Long, clearBody: Boolean = false): Boolean {
+        val memo = _data.value.memos.firstOrNull { it.id == id } ?: return true
+        if (memo.attachments.isNotEmpty() || memo.blocks.isNotEmpty()) {
+            if (clearBody) editBody(id, "", null, null)
+            return false
+        }
+        return (clearBody || memo.body.isBlank()) && deleteMemo(id, null)
+    }
+
+    @Synchronized
+    fun completeMemo(id: Long, noticeText: String): Boolean = deleteMemo(id, noticeText)
+
+    private fun deleteMemo(id: Long, noticeText: String?): Boolean {
+        val memo = _data.value.memos.firstOrNull { it.id == id } ?: return false
+        val next = StoreData(_data.value.memos.filterNot { it.id == id })
+        if (!commitDeletion(next, wipe = false)) return false
+        noticeStack.removeAll { it.snapshot?.id == id }
+        _notice.value = noticeStack.lastOrNull()
+        if (noticeText != null) enqueueNotice(noticeText, "元に戻す", memo, restoresCompletedMemo = true)
+        return true
     }
 
     /**
@@ -414,51 +491,101 @@ class MemoStore(private val baseDir: File) {
      * メモが消えている場合（「やった」の取り消し）はスナップショットをそのまま戻す。
      */
     @Synchronized
-    fun restoreSnapshot(memo: Memo) {
+    fun restoreSnapshot(memo: Memo): Boolean = restoreSnapshot(memo, allowMissing = false)
+
+    private fun restoreSnapshot(memo: Memo, allowMissing: Boolean): Boolean {
         val current = _data.value.memos.firstOrNull { it.id == memo.id }
         val next = if (current != null) {
-            val merged = memo.copy(
-                body = current.body,
-                question = current.question,
-                answer = current.answer,
-                // v0.9.0：添付とブロックも本文と同じく現在の値を守る
-                attachments = current.attachments,
-                blocks = current.blocks,
-                updatedAt = current.updatedAt,
+            val merged = current.copy(
+                lowPriority = memo.lowPriority,
+                lowPriorityAt = memo.lowPriorityAt,
+                reviewStage = memo.reviewStage,
+                lastReviewedAt = memo.lastReviewedAt,
+                enteredActiveAt = memo.enteredActiveAt,
+                willDoAt = memo.willDoAt,
+                reunions = memo.reunions,
             )
             _data.value.memos.map { if (it.id == memo.id) merged else it }
         } else {
+            if (!allowMissing) return false
             _data.value.memos + memo
         }
-        _data.value = _data.value.copy(memos = next)
-        save()
+        val restored = StoreData(next)
+        if (!save(restored)) return false
+        _data.value = restored
+        return true
     }
 
     @Synchronized
-    fun deleteAll() {
-        _data.value = StoreData()
+    fun deleteAll(): Boolean {
+        if (!commitDeletion(StoreData(), wipe = true)) return false
         noticeStack.clear()
         _notice.value = null
-        quarantinedRaw = emptyList()
-        reunionDismissedKey = null
-        _reunionDismissed.value = null
-        // v0.9.0：全消しは Undo 対象外なので、添付の実ファイルもその場で消す
-        attachmentsDir.listFiles()?.forEach { f -> runCatching { f.delete() } }
-        save()
+        return true
     }
 
     // ---- 永続化 ----
 
+    @Synchronized
     fun exportJson(): String = buildJson().toString()
 
-    private fun buildJson(): JSONObject {
+    fun writeBackup(output: OutputStream) {
+        val (metadata, attachments) = synchronized(this) {
+            buildJson().toString() to _data.value.memos.flatMap { it.attachments }
+        }
+        BackupArchive.write(output, metadata, attachments.associate { it.localName to attachmentFile(it) })
+    }
+
+    /** Merge a backup without replacing records already on this device. */
+    fun restoreBackup(input: InputStream): Int {
+        val generation = wipeVersion
+        val staging = Files.createTempDirectory(baseDir.toPath(), "uroboe-restore-").toFile()
+        try {
+            lateinit var restoredData: StoreData
+            val files = BackupArchive.read(input, staging) { metadata ->
+                val parsed = requireNotNull(parseJson(JSONObject(metadata)))
+                require(parsed.skipped == 0) { "The backup contains unreadable notes" }
+                restoredData = parsed.data
+                restoredData.memos.flatMap { it.attachments }.associate { it.localName to it.sizeBytes }
+            }
+            return synchronized(this) {
+                check(generation == wipeVersion) { "Data was erased while the backup was being read" }
+                val current = _data.value
+                val ids = current.memos.map { it.id }.toSet()
+                val incoming = restoredData.memos.filterNot { it.id in ids }
+                if (incoming.isEmpty()) return@synchronized 0
+                check(finishPendingDeletion()) { "The previous save could not be completed" }
+                val copied = mutableMapOf<String, String>()
+                val restored = incoming.map { memo ->
+                    memo.copy(attachments = memo.attachments.map { attachment ->
+                        val name = copied.getOrPut(attachment.localName) {
+                            val ext = attachment.localName.substringAfterLast('.', "")
+                            val suffix = if (ext.isEmpty()) "" else ".${ext.take(10)}"
+                            val destination = "a${UUID.randomUUID()}$suffix"
+                            check(files.getValue(attachment.localName).renameTo(File(attachmentsDir, destination)))
+                            destination
+                        }
+                        attachment.copy(localName = name)
+                    })
+                }
+                val next = StoreData(current.memos + restored)
+                check(save(next)) { "The restored backup could not be saved" }
+                _data.value = next
+                restored.size
+            }
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun buildJson(snapshot: StoreData = _data.value, wipe: Boolean = false): JSONObject {
         val root = JSONObject()
         root.put("maxSeen", maxSeen)
         root.put("schemaVersion", 2)
-        root.put("reunionDismissed", reunionDismissedKey ?: JSONObject.NULL)
+        root.put("reunionDismissed", reunionDismissedKey.takeUnless { wipe } ?: JSONObject.NULL)
         root.put("coverEnabled", coverEnabledFlag)
         val arr = JSONArray()
-        for (m in _data.value.memos) {
+        for (m in snapshot.memos) {
             val o = JSONObject()
             o.put("id", m.id)
             o.put("body", m.body)
@@ -495,7 +622,7 @@ class MemoStore(private val baseDir: File) {
             arr.put(o)
         }
         // S-10：読み込めなかった要素は原文のまま書き戻し、保存のたびに消えていかないようにする
-        for (raw in quarantinedRaw) {
+        for (raw in quarantinedRaw.takeUnless { wipe }.orEmpty()) {
             val restored = runCatching { JSONObject(raw) }.getOrNull()
             if (restored != null) arr.put(restored) else arr.put(raw)
         }
@@ -593,10 +720,12 @@ class MemoStore(private val baseDir: File) {
     )
 
     private fun parseFile(f: File): Parsed? {
+        return runCatching { parseJson(JSONObject(f.readText())) }.getOrNull()
+    }
+
+    private fun parseJson(root: JSONObject): Parsed? {
         return try {
-            val root = JSONObject(f.readText())
-            if (root.has("memos") && root.optJSONArray("memos") == null) return null
-            val arr = root.optJSONArray("memos") ?: JSONArray()
+            val arr = root.optJSONArray("memos") ?: return null
             val memos = ArrayList<Memo>()
             var skipped = 0
             val quarantined = ArrayList<String>()
@@ -652,6 +781,7 @@ class MemoStore(private val baseDir: File) {
                                 val ao = aArr.optJSONObject(ai) ?: continue
                                 val aid = ao.optString("id").ifBlank { continue }
                                 val local = ao.optString("localName").ifBlank { continue }
+                                require(isLocalAttachmentName(local))
                                 attachments += Attachment(
                                     id = aid,
                                     fileName = ao.optString("fileName", "ファイル"),
@@ -717,6 +847,19 @@ class MemoStore(private val baseDir: File) {
         parsed == null || (parsed.data.memos.isEmpty() && parsed.skipped > 0)
 
     private fun load() {
+        if (deletionFile.exists()) {
+            // A committed deletion takes precedence over every pre-deletion recovery copy.
+            val pending = parseFile(deletionFile)
+            if (pending == null) {
+                recoveryUncertain = true
+                _lastSaveFailed.value = true
+                postNotice("削除後のデータを読み込めませんでした。復旧用のファイルは残してあります")
+                return
+            }
+            applyParsed(pending)
+            _lastSaveFailed.value = !finishPendingDeletion()
+            return
+        }
         if (file.exists()) {
             // v0.7.2（L-2）：読み取り側のない memos.json.snapshot コピーは廃止した
             val parsed = parseFile(file)
@@ -727,20 +870,20 @@ class MemoStore(private val baseDir: File) {
                         file.copyTo(File(baseDir, "memos.json.skipped-${System.currentTimeMillis()}"), overwrite = false)
                     }
                 }
-                maxSeen = ok.maxSeen
-                quarantinedRaw = ok.quarantined
-                reunionDismissedKey = ok.reunionDismissed
-                _reunionDismissed.value = ok.reunionDismissed
-                coverEnabledFlag = ok.coverEnabled
-                _coverEnabled.value = ok.coverEnabled
-                _data.value = ok.data
-                if (ok.skipped > 0) {
-                    // S-10：黙って消えたことにせず、起動直後に知らせる（データ自体は隔離保持される）
-                    postNotice("一部のメモを読み込めませんでした（${ok.skipped}件）。データは残してあります")
+                applyParsed(ok)
+                // Older releases kept removed notes in the previous copy. With a readable
+                // primary we can keep its set of notes authoritative before using recovery.
+                val previous = parseFile(prevFile)
+                if (ok.skipped == 0 && previous?.skipped == 0) {
+                    val currentIds = ok.data.memos.mapTo(hashSetOf()) { it.id }
+                    if (previous.data.memos.any { it.id !in currentIds }) {
+                        commitDeletion(ok.data, wipe = false)
+                    }
                 }
                 return
             }
             // 本体が破損していたら退避しておく
+            recoveryUncertain = true
             runCatching {
                 val backup = File(baseDir, "memos.json.corrupt-${System.currentTimeMillis()}")
                 file.renameTo(backup)
@@ -753,69 +896,114 @@ class MemoStore(private val baseDir: File) {
             val recovered = parseFile(candidate)
             if (!isBroken(recovered)) {
                 val ok = recovered!!
-                runCatching { candidate.copyTo(file, overwrite = true) }
-                maxSeen = ok.maxSeen
-                quarantinedRaw = ok.quarantined
-                reunionDismissedKey = ok.reunionDismissed
-                _reunionDismissed.value = ok.reunionDismissed
-                coverEnabledFlag = ok.coverEnabled
-                _coverEnabled.value = ok.coverEnabled
-                _data.value = ok.data
-                if (ok.skipped > 0) {
-                    postNotice("一部のメモを読み込めませんでした（${ok.skipped}件）。データは残してあります")
-                }
+                _lastSaveFailed.value = !writeAtomically(file, File(baseDir, "memos.json.recover"), candidate.readBytesSafely())
+                applyParsed(ok)
                 return
             }
+            recoveryUncertain = true
         }
-        _data.value = StoreData()
     }
 
-    /**
-     * memos.json が不在になる瞬間を作らない安全な保存：
-     * 1) tmpFile に書き出して fsync
-     * 2) 既存 file を消さずに prevFile へコピー
-     * 3) tmpFile を file へアトミック置換
-     */
-    private fun save(): Boolean {
-        // 同期保存が走ったら、保留中の遅延保存は不要になる
+    private fun applyParsed(parsed: Parsed) {
+        maxSeen = parsed.maxSeen
+        lastMemoId = parsed.data.memos.maxOfOrNull { it.id } ?: 0L
+        quarantinedRaw = parsed.quarantined
+        reunionDismissedKey = parsed.reunionDismissed
+        _reunionDismissed.value = parsed.reunionDismissed
+        coverEnabledFlag = parsed.coverEnabled
+        _coverEnabled.value = parsed.coverEnabled
+        _data.value = parsed.data
+        if (parsed.skipped > 0) {
+            postNotice("一部のメモを読み込めませんでした（${parsed.skipped}件）。データは残してあります")
+        }
+    }
+
+    private fun commitDeletion(next: StoreData, wipe: Boolean): Boolean {
+        val payload = buildJson(next, wipe).put("purgeAfterDeletion", wipe).toString().toByteArray(Charsets.UTF_8)
+        if (!finishPendingDeletion() || !writeAtomically(deletionFile, File(baseDir, "memos.json.deleting"), payload)) {
+            _lastSaveFailed.value = true
+            return false
+        }
         pendingSave?.cancel(false)
         pendingSave = null
-        return try {
-            val payload = buildJson().toString().toByteArray(Charsets.UTF_8)
-            FileOutputStream(tmpFile).use { fos ->
-                fos.write(payload)
-                fos.flush()
-                runCatching { fos.fd.sync() }
+        _data.value = next
+        if (wipe) {
+            wipeVersion++
+            quarantinedRaw = emptyList()
+            reunionDismissedKey = null
+            _reunionDismissed.value = null
+            recoveryUncertain = false
+        }
+        _lastSaveFailed.value = !finishPendingDeletion()
+        return true
+    }
+
+    private fun finishPendingDeletion(): Boolean {
+        if (!deletionFile.exists()) return true
+        val pending = runCatching { JSONObject(deletionFile.readText()) }.getOrNull() ?: return false
+        if (pending.optJSONArray("memos") == null) return false
+        val wipe = pending.optBoolean("purgeAfterDeletion", false)
+        pending.remove("purgeAfterDeletion")
+        val payload = pending.toString().toByteArray(Charsets.UTF_8)
+        if (!writeAtomically(file, tmpFile, payload)) return false
+        if (!writeAtomically(prevFile, File(baseDir, "memos.json.prev.tmp"), payload)) return false
+        if (wipe) {
+            val archives = baseDir.listFiles { f ->
+                f.name.startsWith("memos.json.corrupt-") ||
+                    f.name.startsWith("memos.json.skipped-") ||
+                    f.name in obsoleteRecoveryNames
+            } ?: return false
+            val attachments = attachmentsDir.listFiles() ?: return false
+            for (obsolete in archives + attachments) {
+                if (obsolete.exists() && !obsolete.delete()) return false
             }
+        } else if (File(baseDir, "memos.json.alt").let { it.exists() && !it.delete() }) {
+            return false
+        }
+        return deletionFile.delete()
+    }
+
+    private fun save(snapshot: StoreData = _data.value): Boolean {
+        val saved = runCatching {
+            if (!finishPendingDeletion()) return@runCatching false
+            val payload = buildJson(snapshot).toString().toByteArray(Charsets.UTF_8)
+            writeSynced(tmpFile, payload)
             if (file.exists()) {
-                runCatching { file.copyTo(prevFile, overwrite = true) }
+                writeAtomically(prevFile, File(baseDir, "memos.json.prev.tmp"), file.readBytesSafely())
             }
-            // v0.4.2（B-3修正）：予備経路でも file を直接上書きしない。
-            // 別名ファイルへ書き出してから rename で置換し、途中中断で本体が壊れる窓を作らない。
-            val replaced = tmpFile.renameTo(file) || runCatching {
-                val altFile = File(baseDir, "memos.json.alt")
-                FileOutputStream(altFile).use { fos ->
-                    fos.write(payload)
-                    fos.flush()
-                    runCatching { fos.fd.sync() }
-                }
-                val ok = altFile.renameTo(file)
-                if (!ok) runCatching { altFile.delete() }
-                ok
-            }.getOrDefault(false)
-            // v0.7.2（S-9）：置換に失敗したときは tmp を残す（次回起動の復旧材料になる）
-            if (replaced && tmpFile.exists()) {
-                runCatching { tmpFile.delete() }
-            }
-            _lastSaveFailed.value = !replaced
-            replaced
-        } catch (_: Exception) {
-            _lastSaveFailed.value = true
-            false
+            tmpFile.renameTo(file)
+        }.getOrDefault(false)
+        if (saved) {
+            pendingSave?.cancel(false)
+            pendingSave = null
+        }
+        _lastSaveFailed.value = !saved
+        return saved
+    }
+
+    private fun File.readBytesSafely(): ByteArray? = runCatching { readBytes() }.getOrNull()
+
+    private fun writeAtomically(target: File, temporary: File, payload: ByteArray?): Boolean {
+        if (payload == null) return false
+        return runCatching {
+            writeSynced(temporary, payload)
+            temporary.renameTo(target)
+        }.getOrDefault(false)
+    }
+
+    private fun writeSynced(destination: File, payload: ByteArray) {
+        FileOutputStream(destination).use { stream ->
+            stream.write(payload)
+            stream.fd.sync()
         }
     }
 
     companion object {
+        private val obsoleteRecoveryNames = setOf("memos.json.alt", "memos.json.snapshot", "memos.json.recover")
+
+        internal fun isLocalAttachmentName(name: String): Boolean =
+            name.length in 1..128 && name != "." && name != ".." &&
+                name.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }
         /** S-1：実時刻がガード値よりこの幅を超えて遅れていたら、時計が戻されたとみなして引き戻す。 */
         private const val CLOCK_REBASE_THRESHOLD_MS = 2L * 60 * 60 * 1000
 

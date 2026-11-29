@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -181,7 +182,8 @@ class ScreenshotTest {
                     onDismiss = {},
                     onCreate = { 1L },
                     onUpdate = { _, _ -> },
-                    onDiscardNew = {},
+                    onDiscardNew = { true },
+                    onCreateWithBlock = { 42L },
                 )
             }
         }
@@ -388,9 +390,13 @@ class ScreenshotTest {
             }
         }
         capture("edit_largefont")
-        // v0.10.2：ボタンの説明キャプションは廃止（スナックバーで伝える）。ラベル1行だけが表示されること
-        assertNodeHealthy("そろそろやる")
-        assertNodeHealthy("まだやらない")
-        assertNodeHealthy("やった")
+        for (label in listOf("そろそろやる", "まだやらない", "いつかやればいいへ", "やった")) {
+            assertNodeHealthy(label)
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue("$label (${layout.lineCount} lines)", layout.lineCount == 1 && !layout.isLineEllipsized(0))
+        }
     }
 }

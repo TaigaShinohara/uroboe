@@ -3,13 +3,14 @@
 **「『いつかやろう』を『そろそろやろう』に変えるメモ帳」**（Android）
 
 書いたメモは勝手には消えず、すべて1つの一覧に並びます。  
-上段（「そろそろやろう」）は忘却曲線に沿って忘れかけたものから順に上へ浮かび上がり、カードを長押しすると出るメニューで「またあとで」や下段（「いつかやればいい」・自動浮上なしの保留）へ分けられます。開いた画面からは「やった」で完了できます。
+上段（「そろそろやろう」）は忘却曲線に沿って忘れかけたものから順に上へ浮かびます。カードの長押しメニューと詳細画面で「まだやらない」「いつかやればいいへ」「やった」などを選べます。
 
-- 仕様の正本：[docs/SPEC.md](docs/SPEC.md)（v2.0 / v0.4.1 正本）
+- 仕様：[docs/SPEC.md](docs/SPEC.md)
 - アート方針：[docs/ART_DIRECTION.md](docs/ART_DIRECTION.md) / UIカタログ：[docs/UI_CATALOG.md](docs/UI_CATALOG.md)
 - 技術：Kotlin + Jetpack Compose。保存は端末内ファイル（JSON）。外部通信なし、権限要求なし。
-- ビルド（VM専用の事情は `build.sh` のコメント参照）：`./build.sh assembleDebug`
-- バージョン：**0.5.1**（versionCode 19）、applicationId `app.uroboe`。
+- ビルドには JDK 17、Gradle 8.9、Android SDK 36 と Build Tools 35.0.0 を使用します。ローカルでは `JAVA_HOME` と `ANDROID_HOME` を設定し、`./build.sh assembleDebug lintDebug` を実行します。Gradle が PATH にない場合は `UROBOE_GRADLE` に実行ファイルのパスを指定できます。画面テストは `./verify-ui.sh` で実行します。
+- バージョンは **0.11.0**（versionCode 36）、applicationId は `app.uroboe` です。
+- 「その他」から添付を含むZIPを書き出せます。「データを復元する」はバックアップから未登録のメモを追加します。従来のJSONも、参照する添付がない場合は取り込めます。
 
 ## 主な更新履歴
 - **v0.11.0**：アプリ全体の動きを pleasant_motion スキルの基準で整えた。割り込まれる動き（カードの並び替え・押下・スナックバー・展開・選択モーフ）はバネに、画面遷移はイージング＋時間トークンに統一し、数値を MotionTokens へ集約（監査 docs/MOTION_v0.11.0.md）
