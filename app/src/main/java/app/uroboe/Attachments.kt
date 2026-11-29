@@ -68,19 +68,24 @@ fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
 }
 
 /**
- * v0.9.0：ホームのカードに出す添付プレビュー。
- * 画像があれば先頭画像をサムネイルで大きく、残り件数をバッジで。
- * 画像が無ければファイル名チップを1行出す。
+ * ホームのカードに出すビジュアル。
+ * 画像の添付があれば先頭画像をサムネイルで大きく、残り件数をバッジで（v0.9.0）。
+ * 画像が無ければ v0.10.0 の自動カバー（題名から決まる色・模様・頭文字）を出し、
+ * ファイルの添付があれば、その下にファイル名チップを1行出す。
  */
 @Composable
 fun HomeAttachmentPreview(
     memo: Memo,
     fileFor: (Attachment) -> File?,
 ) {
-    if (memo.attachments.isEmpty()) return
     val firstImage = memo.attachments.firstOrNull { it.isImage }
     Column {
         Spacer(Modifier.height(6.dp))
+        if (firstImage == null) {
+            CoverArt(memo)
+            if (memo.attachments.isEmpty()) return@Column
+            Spacer(Modifier.height(6.dp))
+        }
         if (firstImage != null) {
             val bitmap = rememberBitmap(fileFor(firstImage))
             Box(
