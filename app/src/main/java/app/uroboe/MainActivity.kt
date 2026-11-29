@@ -390,8 +390,9 @@ fun UroboeApp(store: MemoStore) {
             if (reduceMotion) {
                 EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = false)
             } else {
-                ((fadeIn(tween(300)) + slideInHorizontally(tween(300)) { it / 10 }) togetherWith
-                    fadeOut(tween(180))) using SizeTransform(clip = false)
+                // v0.11.0（pleasant_motion）：画面遷移は1回再生のイージング。時間はトークン（slow／exit）
+                ((fadeIn(MotionTokens.screenEnterFade()) + slideInHorizontally(MotionTokens.screenEnterOffset()) { it / 10 }) togetherWith
+                    fadeOut(MotionTokens.screenExitFade())) using SizeTransform(clip = false)
             }
         },
         label = "screenTransition",
@@ -627,10 +628,11 @@ fun UroboeApp(store: MemoStore) {
                 LaunchedEffect(notice) { if (notice != null) lastNotice = notice }
                 AnimatedVisibility(
                     visible = notice != null,
+                    // v0.11.0：スナックバーは割り込まれる動きなのでバネ（snappy）。フェードは fast
                     enter = if (reduceMotion) EnterTransition.None
-                        else slideInVertically(tween(250)) { it } + fadeIn(tween(250)),
+                        else slideInVertically(MotionTokens.snappy()) { it } + fadeIn(MotionTokens.fastFade()),
                     exit = if (reduceMotion) ExitTransition.None
-                        else slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
+                        else slideOutVertically(MotionTokens.snappy()) { it } + fadeOut(MotionTokens.fastFade()),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
                     lastNotice?.let { current ->
@@ -739,7 +741,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.10.2\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.11.0\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
                         "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。\n\n" +
@@ -837,7 +839,8 @@ private fun MemoCardShell(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (pressed && !reduceMotion) 0.97f else 1f,
-        animationSpec = tween(durationMillis = 150),
+        // v0.11.0：押下は割り込まれるフィードバックなのでバネ firm（行き過ぎゼロでキビキビ戻る）
+        animationSpec = MotionTokens.firm(),
         label = "cardPressScale",
     )
     Card(
@@ -899,19 +902,19 @@ private fun ExpressiveActionGroup(
     }
     val primaryWeight by animateFloatAsState(
         targetWeight(1.55f, primaryPressed, secondaryPressed),
-        animationSpec = if (reduceMotion) tween(0) else tween(180), label = "groupPrimaryWeight",
+        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupPrimaryWeight",
     )
     val secondaryWeight by animateFloatAsState(
         targetWeight(1f, secondaryPressed, primaryPressed),
-        animationSpec = if (reduceMotion) tween(0) else tween(180), label = "groupSecondaryWeight",
+        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupSecondaryWeight",
     )
     val primaryOuter by animateDpAsState(
         if (primaryPressed && !reduceMotion) 10.dp else 24.dp,
-        animationSpec = if (reduceMotion) tween(0) else tween(180), label = "groupPrimaryCorner",
+        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupPrimaryCorner",
     )
     val secondaryOuter by animateDpAsState(
         if (secondaryPressed && !reduceMotion) 10.dp else 24.dp,
-        animationSpec = if (reduceMotion) tween(0) else tween(180), label = "groupSecondaryCorner",
+        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupSecondaryCorner",
     )
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1272,7 +1275,7 @@ fun SingleScreen(
                     MemoCardShell(
                         onClick = { openDetail(memo) },
                         onLongClick = { openMenu(memo) },
-                        modifier = Modifier.animateItem().fillMaxSize(),
+                        modifier = Modifier.animateItem(placementSpec = MotionTokens.snappy()).fillMaxSize(),
                     ) {
                             // v0.5：経過日数は整理で削除。ピルがある時だけ右上に出す
                             val pillText = when {
@@ -1354,7 +1357,7 @@ fun SingleScreen(
                     MemoCardShell(
                         onClick = { openDetail(memo) },
                         onLongClick = { openMenu(memo) },
-                        modifier = Modifier.animateItem().fillMaxSize(),
+                        modifier = Modifier.animateItem(placementSpec = MotionTokens.snappy()).fillMaxSize(),
                         containerColor = Palette.SomedayCard,
                         elevationDp = 0f,
                     ) {
@@ -1636,9 +1639,9 @@ fun WriteScreen(
             AnimatedVisibility(
                 visible = body.length >= 900,
                 enter = if (reduceMotionNote) EnterTransition.None
-                    else fadeIn(tween(200)) + expandVertically(tween(200)),
+                    else fadeIn(MotionTokens.fastFade()) + expandVertically(MotionTokens.snappy()),
                 exit = if (reduceMotionNote) ExitTransition.None
-                    else fadeOut(tween(150)) + shrinkVertically(tween(150)),
+                    else fadeOut(MotionTokens.fastFade()) + shrinkVertically(MotionTokens.snappy()),
             ) {
                 Text(
                     // v0.7.2（L-3）：上限到達は黙って切り捨てず、その旨を表示する
@@ -1935,7 +1938,7 @@ fun EditScreen(
                 targetState = statusLine,
                 transitionSpec = {
                     if (reduceMotionStatus) EnterTransition.None togetherWith ExitTransition.None
-                    else fadeIn(tween(200)) togetherWith fadeOut(tween(200))
+                    else fadeIn(MotionTokens.fastFade()) togetherWith fadeOut(MotionTokens.fastFade())
                 },
                 label = "statusLine",
             ) { line ->
@@ -1973,7 +1976,7 @@ fun EditScreen(
                     val reduceMotionQuiz = rememberReduceMotion()
                     AnimatedVisibility(
                         visible = !quizAnswerRevealed,
-                        exit = if (reduceMotionQuiz) ExitTransition.None else fadeOut(tween(150)),
+                        exit = if (reduceMotionQuiz) ExitTransition.None else fadeOut(MotionTokens.fastFade()),
                     ) {
                         OutlinedButton(
                             onClick = { quizAnswerRevealed = true },
@@ -1985,7 +1988,7 @@ fun EditScreen(
                     AnimatedVisibility(
                         visible = quizAnswerRevealed,
                         enter = if (reduceMotionQuiz) EnterTransition.None
-                            else expandVertically(tween(250)) + fadeIn(tween(250)),
+                            else expandVertically(MotionTokens.snappy()) + fadeIn(MotionTokens.fastFade()),
                     ) {
                         BasicTextField(
                             value = answer,
@@ -2223,8 +2226,8 @@ fun OnboardingScreen(
                 targetState = page,
                 transitionSpec = {
                     if (reduceMotion) EnterTransition.None togetherWith ExitTransition.None
-                    else (fadeIn(tween(250)) + slideInHorizontally(tween(250)) { it / 12 }) togetherWith
-                        fadeOut(tween(150))
+                    else (fadeIn(MotionTokens.baseFade()) + slideInHorizontally(MotionTokens.baseOffset()) { it / 12 }) togetherWith
+                        fadeOut(MotionTokens.fastFade())
                 },
                 label = "onboardingPage",
             ) { currentPage ->
@@ -2301,7 +2304,8 @@ fun OnboardingScreen(
                     // v0.6.0：ドットの伸縮もアニメーションさせる（v0.7.1 U-4：減速設定時は即時）
                     val dotWidth by animateDpAsState(
                         targetValue = if (i == page) 22.dp else 8.dp,
-                        animationSpec = tween(if (reduceMotion) 0 else 250),
+                        // v0.11.0：選択ドットは「ピルが選択肢間を流れる」動きなのでバネ snappy
+                        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(),
                         label = "pageDot$i",
                     )
                     Box(
