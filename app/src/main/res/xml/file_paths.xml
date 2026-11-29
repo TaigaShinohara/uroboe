@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- v0.9.0：添付ファイルを他アプリで開くための FileProvider 範囲（端末内ファイル全体） -->
-    <files-path name="uroboe_files" path="." />
+    <files-path name="attachments" path="attachments/" />
 </paths>

@@ -18,6 +18,200 @@ class MemoStoreTest {
     val tmpDir = TemporaryFolder()
 
     @Test
+    fun failedAttachmentRemovalKeepsMetadataAndFile() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val memo = store.addMemo("keep note")
+        val bytes = byteArrayOf(1, 2, 3)
+        val attachment = requireNotNull(store.importAttachment(memo.id, bytes.inputStream(), "file.pdf", "application/pdf"))
+        assertTrue(File(dir, "memos.json.tmp").mkdir())
+
+        store.removeAttachment(memo.id, attachment.id)
+
+        assertTrue(store.lastSaveFailed.value)
+        assertEquals(listOf(attachment), store.data.value.memos.single().attachments)
+        val recovered = MemoStore(dir)
+        assertEquals(listOf(attachment), recovered.data.value.memos.single().attachments)
+        assertTrue(recovered.attachmentFile(attachment).readBytes().contentEquals(bytes))
+    }
+
+    @Test
+    fun unreadableMetadataDoesNotTriggerAttachmentCleanup() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val memo = store.addMemo("keep")
+        val attachment = requireNotNull(store.importAttachment(memo.id, byteArrayOf(8).inputStream(), "photo.png", "image/png"))
+        assertTrue(File(dir, "memos.json.prev").delete())
+        File(dir, "memos.json").writeText("{}")
+
+        MemoStore(dir)
+        MemoStore(dir)
+
+        assertTrue(store.attachmentFile(attachment).isFile)
+    }
+
+    @Test
+    fun permanentDeletionInvalidatesOlderUndoAndPreviousGeneration() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val first = store.addMemo("permanently removed")
+        val keep = store.addMemo("keep")
+        store.setLowPriority(first.id, true)
+        store.postNotice("保留", "元に戻す", first)
+
+        assertTrue(store.deleteNow(first.id))
+        assertFalse(store.undoLatestNotice())
+        assertFalse(store.restoreSnapshot(first))
+        File(dir, "memos.json").writeText("invalid")
+        assertEquals(listOf(keep.id), MemoStore(dir).data.value.memos.map { it.id })
+    }
+
+    @Test
+    fun legacyPreviousCopyCannotReviveNotesMissingFromReadablePrimary() {
+        val dir = tmpDir.newFolder()
+        val old = MemoStore(dir)
+        val live = old.addMemo("keep")
+        val deleted = old.addMemo("already deleted")
+        val primary = File(dir, "memos.json")
+        val legacy = primary.readText()
+        assertTrue(old.deleteNow(deleted.id))
+        File(dir, "memos.json.prev").writeText(legacy)
+
+        assertEquals(listOf(live.id), MemoStore(dir).data.value.memos.map { it.id })
+        primary.writeText("invalid")
+        assertEquals(listOf(live.id), MemoStore(dir).data.value.memos.map { it.id })
+    }
+
+    @Test
+    fun completionRequiresExplicitUndoToRestoreMemoAndAttachment() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val memo = store.addMemo("complete")
+        val attachment = requireNotNull(store.importAttachment(memo.id, byteArrayOf(8).inputStream(), "photo.png", "image/png"))
+        assertTrue(store.completeMemo(memo.id, "完了しました"))
+        val notice = requireNotNull(store.notice.value)
+        assertFalse(store.undoLatestNotice(notice.id + 1))
+        assertTrue(store.attachmentFile(attachment).isFile)
+        assertTrue(store.undoLatestNotice(notice.id))
+        val reloaded = MemoStore(dir)
+        assertEquals(listOf(attachment), reloaded.data.value.memos.single().attachments)
+
+        assertTrue(reloaded.completeMemo(memo.id, "完了しました"))
+        File(dir, "memos.json").writeText("invalid")
+        assertTrue(MemoStore(dir).data.value.memos.isEmpty())
+    }
+
+    @Test
+    fun interruptedWipeCannotRecoverOldNotesAndFinishesRemovingBackups() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val memo = store.addMemo("wipe me")
+        val attachment = requireNotNull(store.importAttachment(memo.id, byteArrayOf(8).inputStream(), "photo.png", "image/png"))
+        val archived = File(dir, "memos.json.skipped-1").apply {
+            writeText(File(dir, "memos.json").readText())
+        }
+        val blocked = File(dir, "memos.json.tmp")
+        assertTrue(blocked.mkdir())
+
+        assertTrue(store.deleteAll())
+        assertTrue(store.lastSaveFailed.value)
+        assertTrue(MemoStore(dir).data.value.memos.isEmpty())
+        assertTrue(File(dir, "memos.json.deletion").isFile)
+        assertTrue(blocked.delete())
+
+        val reloaded = MemoStore(dir)
+        assertTrue(reloaded.data.value.memos.isEmpty())
+        assertFalse(reloaded.lastSaveFailed.value)
+        assertFalse(archived.exists())
+        assertFalse(reloaded.attachmentFile(attachment).exists())
+        assertFalse(File(dir, "memos.json.prev").readText().contains("wipe me"))
+
+        File(dir, "memos.json").writeText("invalid")
+        assertTrue(MemoStore(dir).data.value.memos.isEmpty())
+    }
+
+    @Test
+    fun deletionThatCannotCommitKeepsOriginalMemoAndAttachment() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val memo = store.addMemo("keep when journal fails")
+        val attachment = requireNotNull(store.importAttachment(memo.id, byteArrayOf(8).inputStream(), "photo.png", "image/png"))
+        assertTrue(File(dir, "memos.json.deleting").mkdir())
+
+        assertFalse(store.deleteNow(memo.id))
+        assertFalse(store.deleteAll())
+        assertTrue(store.lastSaveFailed.value)
+        assertEquals(memo.id, MemoStore(dir).data.value.memos.single().id)
+        assertTrue(store.attachmentFile(attachment).isFile)
+    }
+
+    @Test
+    fun statusUndoPreservesCoverChangedAfterTheOriginalAction() {
+        val store = MemoStore(tmpDir.newFolder())
+        val memo = store.addMemo("cover")
+        store.setLowPriority(memo.id, true)
+        store.postNotice("保留", "元に戻す", memo)
+        store.rerollCover(memo.id)
+        assertTrue(store.undoLatestNotice())
+        assertEquals(1, store.data.value.memos.single().coverSeed)
+        assertFalse(store.data.value.memos.single().lowPriority)
+    }
+
+    @Test
+    fun clearingOldQuizQuestionDoesNotHideItsAnswerAfterReload() {
+        val dir = tmpDir.newFolder()
+        val store = MemoStore(dir)
+        val quiz = store.addMemo("", "question", "answer")
+        store.editBody(quiz.id, "", "", "answer")
+        store.flushPendingSave()
+
+        val reloaded = MemoStore(dir).data.value.memos.single()
+        assertTrue(reloaded.isQuiz)
+        assertEquals("クイズメモ", reloaded.title)
+        assertEquals("answer", reloaded.displayBody)
+    }
+
+    @Test
+    fun archiveRoundTripRestoresAttachmentAndBlockWithoutDuplicatingExistingNotes() {
+        val source = MemoStore(tmpDir.newFolder())
+        val memo = source.addMemo("backup with media", blocks = listOf(MemoBlock("player", BlockType.PLAYER)))
+        val bytes = byteArrayOf(3, 1, 4, 1)
+        val attachment = requireNotNull(source.importAttachment(
+            memo.id, bytes.inputStream(), "demo.mp3", "audio/mpeg", playerBlockId = "player",
+        ))
+        val targetDir = tmpDir.newFolder()
+        val target = MemoStore(targetDir)
+        target.addMemo("an existing note")
+        val zip = java.io.ByteArrayOutputStream().use {
+            source.writeBackup(it)
+            it.toByteArray()
+        }
+
+        assertEquals(1, target.restoreBackup(zip.inputStream()))
+        assertEquals(0, target.restoreBackup(zip.inputStream()))
+        val reopened = MemoStore(targetDir)
+        assertEquals(2, reopened.data.value.memos.size)
+        val restored = reopened.data.value.memos.single { it.id == memo.id }
+        val media = restored.attachments.single()
+        assertTrue(reopened.attachmentFile(media).readBytes().contentEquals(bytes))
+        assertEquals(attachment.id, media.id)
+        assertEquals(attachment.id, restored.blocks.single().attachmentId)
+    }
+
+    @Test
+    fun incompleteLegacyBackupDoesNotAddBrokenAttachmentReferences() {
+        val source = MemoStore(tmpDir.newFolder())
+        val memo = source.addMemo("old export")
+        assertNotNull(source.importAttachment(memo.id, byteArrayOf(8).inputStream(), "photo.png", "image/png"))
+        val target = MemoStore(tmpDir.newFolder())
+
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            target.restoreBackup(source.exportJson().byteInputStream())
+        }
+        assertTrue(target.data.value.memos.isEmpty())
+    }
+
+    @Test
     fun reunionDismissPersistsAcrossReload() {
         val dir = tmpDir.newFolder("reunion_dismiss")
         val store = MemoStore(dir)
@@ -228,10 +422,8 @@ class MemoStoreTest {
         val a = store.addMemo("メモA", now = t0)
         val b = store.addMemo("メモB", now = t0 + 1)
 
-        store.deleteNow(a.id)
-        store.postNotice("「やった」で片づけました", "元に戻す", a)
-        store.deleteNow(b.id)
-        store.postNotice("「やった」で片づけました", "元に戻す", b)
+        assertTrue(store.completeMemo(a.id, "「やった」で片づけました"))
+        assertTrue(store.completeMemo(b.id, "「やった」で片づけました"))
         assertEquals(0, store.data.value.memos.size)
 
         assertTrue(store.undoLatestNotice())
@@ -312,8 +504,7 @@ class MemoStoreTest {
         val dir = tmpDir.newFolder("undo_test")
         val store = MemoStore(dir)
         val m = store.addMemo("復元したいメモ", now = 1_700_000_000_000L)
-        store.deleteNow(m.id)
-        store.postNotice("完了しました", "元に戻す", m)
+        assertTrue(store.completeMemo(m.id, "完了しました"))
         assertEquals(0, store.data.value.memos.size)
 
         assertTrue(store.undoLatestNotice())
@@ -347,7 +538,7 @@ class MemoStoreTest {
     }
 
     @Test
-    fun attachmentRemoveDeletesFileAndClearsPlayerReference() {
+    fun attachmentRemoveKeepsRecoveryFileAndClearsPlayerReference() {
         val dir = tmpDir.newFolder("attach_remove")
         val store = MemoStore(dir)
         val t0 = 1_700_000_000_000L
@@ -361,7 +552,14 @@ class MemoStoreTest {
         val after = store.data.value.memos.first()
         assertTrue(after.attachments.isEmpty())
         assertNull(after.blocks.first().attachmentId)
-        assertFalse(store.attachmentFile(att).exists())
+        assertTrue(store.attachmentFile(att).exists())
+        assertTrue(MemoStore(dir).data.value.memos.single().attachments.isEmpty())
+        assertTrue(store.attachmentFile(att).exists())
+
+        File(dir, "memos.json").writeText("invalid")
+        val recovered = MemoStore(dir)
+        assertEquals(att, recovered.data.value.memos.single().attachments.single())
+        assertTrue(recovered.attachmentFile(att).isFile)
     }
 
     @Test
@@ -375,7 +573,7 @@ class MemoStoreTest {
         assertTrue(file.exists())
 
         // 削除直後は「元に戻す」に備えてファイルは残る
-        store.deleteNow(memo.id)
+        assertTrue(store.completeMemo(memo.id, "完了しました"))
         assertTrue(file.exists())
 
         // 次回起動（新しい Store）の掃除で消える

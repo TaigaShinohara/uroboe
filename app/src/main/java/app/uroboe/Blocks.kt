@@ -3,12 +3,15 @@ package app.uroboe
 import android.media.MediaPlayer
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
@@ -33,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,12 +49,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.delay
 import java.io.File
 import java.time.LocalDate
@@ -96,8 +109,8 @@ private fun BlockTextField(
     value: String,
     placeholder: String,
     onChange: (String) -> Unit,
-    bold: Boolean = false,
     modifier: Modifier = Modifier,
+    bold: Boolean = false,
 ) {
     BasicTextField(
         value = value,
@@ -159,44 +172,77 @@ fun BlocksSection(
     onNewBlockId: () -> String,
 ) {
     val blocks = memo.blocks
+    var blockToDelete by rememberSaveable(memo.id) { mutableStateOf<String?>(null) }
     fun change(updated: MemoBlock) {
         onBlocksChange(blocks.map { if (it.id == updated.id) updated else it })
     }
     Column {
         for (block in blocks) {
-            BlockShell(block = block, onDelete = { onBlocksChange(blocks.filterNot { it.id == block.id }) }) {
-                BlockEditor(
-                    block = block,
-                    memo = memo,
-                    fileFor = fileFor,
-                    onChange = ::change,
-                    onPickPlayerMedia = onPickPlayerMedia,
-                    onOpenAttachment = onOpenAttachment,
-                )
-            }
-        }
-        // 追加ボタン（種類メニュー）
-        var menuOpen by remember { mutableStateOf(false) }
-        Box {
-            OutlinedButton(
-                onClick = { menuOpen = true },
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            ) {
-                Text("＋ ブロックを追加", color = Palette.Accent)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                for (type in BlockType.entries) {
-                    DropdownMenuItem(
-                        text = { Text(MemoLogic.blockTypeLabel(type)) },
-                        onClick = {
-                            menuOpen = false
-                            onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
-                        },
+            key(block.id) {
+                BlockShell(block = block, onDelete = { blockToDelete = block.id }) {
+                    BlockEditor(
+                        block = block,
+                        memo = memo,
+                        fileFor = fileFor,
+                        onChange = ::change,
+                        onPickPlayerMedia = onPickPlayerMedia,
+                        onOpenAttachment = onOpenAttachment,
                     )
                 }
             }
         }
+        BlockAddButton("＋ ブロックを追加") { type ->
+            onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+        }
     }
+    val pending = blocks.firstOrNull { it.id == blockToDelete }
+    if (pending != null) {
+        ConfirmBlockRemoval(
+            title = "「${MemoLogic.blockTypeLabel(pending.type)}」を削除しますか？",
+            onDismiss = { blockToDelete = null },
+            onConfirm = {
+                onBlocksChange(blocks.filterNot { it.id == pending.id })
+                blockToDelete = null
+            },
+        )
+    }
+}
+
+@Composable
+internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (BlockType) -> Unit) {
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    Box {
+        if (plain) {
+            TextButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) { Text(label, color = Palette.InkSoft, fontSize = 13.sp) }
+        } else {
+            OutlinedButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) { Text(label, color = Palette.Accent) }
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            for (type in BlockType.entries) {
+                DropdownMenuItem(
+                    text = { Text(MemoLogic.blockTypeLabel(type)) },
+                    onClick = { menuOpen = false; onAdd(type) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmBlockRemoval(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text("中に書いた内容も削除されます。") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("削除する", color = Palette.Orange) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 @Composable
@@ -282,18 +328,23 @@ private fun ToggleBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     val selected = block.selectedTab.coerceIn(0, (block.tabs.size - 1).coerceAtLeast(0))
+    var pendingTab by rememberSaveable { mutableStateOf<Int?>(null) }
     Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             block.tabs.forEachIndexed { index, tab ->
                 val isSel = index == selected
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isSel) Palette.Accent else Palette.AccentBg)
-                        .clickable { onChange(block.copy(selectedTab = index)) }
+                        .selectable(selected = isSel, role = Role.Tab) { onChange(block.copy(selectedTab = index)) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
@@ -301,6 +352,7 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                         style = MaterialTheme.typography.labelLarge,
                         color = if (isSel) Palette.CardWhite else Palette.Accent,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -347,12 +399,21 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             if (block.tabs.size > 1) {
-                TextButton(onClick = {
-                    val next = block.tabs.filterIndexed { i, _ -> i != selected }
-                    onChange(block.copy(tabs = next, selectedTab = 0))
-                }) { Text("このタブを削除", color = Palette.Orange, fontSize = 12.5.sp) }
+                TextButton(onClick = { pendingTab = selected }) { Text("このタブを削除", color = Palette.Orange, fontSize = 12.5.sp) }
             }
         }
+    }
+    val removeIndex = pendingTab
+    if (removeIndex != null && removeIndex in block.tabs.indices && block.tabs.size > 1) {
+        ConfirmBlockRemoval(
+            title = "このタブを削除しますか？",
+            onDismiss = { pendingTab = null },
+            onConfirm = {
+                val next = block.tabs.filterIndexed { index, _ -> index != removeIndex }
+                onChange(block.copy(tabs = next, selectedTab = removeIndex.coerceAtMost(next.lastIndex)))
+                pendingTab = null
+            },
+        )
     }
 }
 
@@ -617,22 +678,39 @@ private fun AudioPlayerControls(file: File) {
     var positionMs by remember(file.absolutePath) { mutableIntStateOf(0) }
     var durationMs by remember(file.absolutePath) { mutableIntStateOf(0) }
 
-    DisposableEffect(file.absolutePath) {
-        val mp = runCatching {
-            MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                prepare()
-            }
-        }.getOrNull()
-        player = mp
-        durationMs = mp?.duration?.coerceAtLeast(0) ?: 0
-        mp?.setOnCompletionListener {
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
+    val lifecycle = (LocalActivity.current as? LifecycleOwner)?.lifecycle
+    DisposableEffect(file.absolutePath, lifecycle) {
+        val media = MediaPlayer()
+        media.setOnPreparedListener {
+            player = it
+            durationMs = it.duration.coerceAtLeast(0)
+        }
+        media.setOnErrorListener { _, _, _ ->
+            failed = true
+            playing = false
+            player = null
+            true
+        }
+        media.setOnCompletionListener {
             playing = false
             positionMs = 0
             runCatching { it.seekTo(0) }
         }
+        runCatching {
+            media.setDataSource(file.absolutePath)
+            media.prepareAsync()
+        }.onFailure { failed = true }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && playing) {
+                runCatching { media.pause() }
+                playing = false
+            }
+        }
+        lifecycle?.addObserver(observer)
         onDispose {
-            runCatching { mp?.release() }
+            lifecycle?.removeObserver(observer)
+            media.release()
             player = null
         }
     }
@@ -646,16 +724,24 @@ private fun AudioPlayerControls(file: File) {
         val s = ms / 1000
         return "%d:%02d".format(s / 60, s % 60)
     }
+    if (failed) {
+        Text("この音声を再生できませんでした", color = Palette.Orange)
+        return
+    }
+    val label = if (playing) "一時停止" else "再生"
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = {
-            val mp = player ?: return@OutlinedButton
-            if (playing) {
-                mp.pause(); playing = false
-            } else {
-                mp.start(); playing = true
-            }
-        }) {
-            Text(if (playing) "❚❚" else "▶", fontSize = 16.sp, color = Palette.Accent)
+        OutlinedButton(
+            onClick = {
+                val mp = player ?: return@OutlinedButton
+                runCatching {
+                    if (playing) mp.pause() else mp.start()
+                    playing = !playing
+                }.onFailure { failed = true; playing = false }
+            },
+            enabled = player != null,
+            modifier = Modifier.semantics { contentDescription = label },
+        ) {
+            Text(if (playing) "❚❚" else "▶", fontSize = 16.sp)
         }
         Spacer(Modifier.width(10.dp))
         Slider(
@@ -668,7 +754,8 @@ private fun AudioPlayerControls(file: File) {
                     positionMs = target
                 }
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { contentDescription = "再生位置" },
+            enabled = player != null,
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -682,15 +769,18 @@ private fun AudioPlayerControls(file: File) {
 /** v0.9.0：動画プレイヤー（VideoView＋標準コントローラー）。 */
 @Composable
 private fun VideoPlayerView(file: File) {
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                val controller = MediaController(ctx)
-                controller.setAnchorView(this)
-                setMediaController(controller)
-                setVideoPath(file.absolutePath)
-            }
-        },
-        modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Ink),
-    )
+    key(file.absolutePath) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    val controller = MediaController(ctx)
+                    controller.setAnchorView(this)
+                    setMediaController(controller)
+                    setVideoPath(file.absolutePath)
+                }
+            },
+            onRelease = { it.stopPlayback() },
+            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Ink),
+        )
+    }
 }

@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
@@ -32,6 +33,71 @@ class UiInteractionTest {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun openNewMemo(): MemoStore {
+        val context = composeRule.activity
+        context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("onboarded", true).commit()
+        val store = MemoStore(context)
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        composeRule.onNodeWithContentDescription("新しいメモを書く").performClick()
+        return store
+    }
+
+    @Test
+    fun writeClearsBodyButKeepsItsAttachment() {
+        val store = openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("消す本文")
+        val id = store.data.value.memos.single().id
+        composeRule.runOnIdle {
+            checkNotNull(store.importAttachment(id, byteArrayOf(1, 2).inputStream(), "添付.pdf", "application/pdf"))
+        }
+        composeRule.onNodeWithText("添付.pdf").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+
+        val stored = MemoStore(composeRule.activity).data.value.memos.single()
+        assertEquals("", stored.body)
+        assertEquals("添付.pdf", stored.attachments.single().fileName)
+    }
+
+    @Test
+    fun choosingBlockTypeCreatesDraftOnlyAfterSelection() {
+        val store = openNewMemo()
+        composeRule.onNodeWithText("ブロックを追加する（チェックやカウンターなど）").performClick()
+        composeRule.onNodeWithText("チェックボックス").assertIsDisplayed()
+        assertTrue(store.data.value.memos.isEmpty())
+
+        composeRule.onNodeWithText("チェックボックス").performClick()
+        composeRule.onNodeWithText("＋ ブロックを追加").assertIsDisplayed()
+        assertEquals(BlockType.CHECK, store.data.value.memos.single().blocks.single().type)
+    }
+
+    @Test
+    fun removingBlockRequiresConfirmation() {
+        val memo = TestFixtures.dueMemo().copy(blocks = listOf(MemoBlock("counter", BlockType.COUNTER)))
+        var blocks = memo.blocks
+        composeRule.setContent {
+            UroboeTheme {
+                BlocksSection(
+                    memo = memo,
+                    fileFor = { null },
+                    onBlocksChange = { blocks = it },
+                    onPickPlayerMedia = {},
+                    onOpenAttachment = {},
+                    onNewBlockId = { "new" },
+                )
+            }
+        }
+        composeRule.onNodeWithText("削除").performClick()
+        composeRule.onNodeWithText("「カウンター」を削除しますか？").assertIsDisplayed()
+        assertEquals(1, blocks.size)
+        composeRule.onNodeWithText("やめる").performClick()
+        assertEquals(1, blocks.size)
+        composeRule.onNodeWithText("削除").performClick()
+        composeRule.onNodeWithText("削除する").performClick()
+        assertTrue(blocks.isEmpty())
+    }
 
     /**
      * v0.6.0 の回帰防止：画面振り分け（AnimatedContent）にホームの受け皿が無く、
@@ -163,6 +229,7 @@ class UiInteractionTest {
                     onCreate = { body -> created.add(body); 42L },
                     onUpdate = { id, body -> updated.add(id to body) },
                     onDiscardNew = { id -> discarded.add(id) },
+                    onCreateWithBlock = { 42L },
                 )
             }
         }

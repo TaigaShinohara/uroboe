@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Image
@@ -25,7 +27,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,9 +54,9 @@ fun sizeLabel(bytes: Long): String = when {
 @Composable
 fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
     val path = file?.absolutePath
-    val modified = file?.lastModified() ?: 0L
-    val bitmap by produceState<Bitmap?>(initialValue = null, path, modified) {
-        value = if (path == null) null else withContext(Dispatchers.IO) {
+    var bitmap by remember(path, maxDimPx) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path, maxDimPx) {
+        bitmap = if (path == null) null else withContext(Dispatchers.IO) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(path, bounds)
@@ -71,17 +76,28 @@ fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
 @Composable
 fun rememberVideoFrame(file: File?): Bitmap? {
     val path = file?.absolutePath
-    val modified = file?.lastModified() ?: 0L
-    val bitmap by produceState<Bitmap?>(initialValue = null, path, modified) {
-        value = if (path == null) null else withContext(Dispatchers.IO) {
+    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(path) {
+        bitmap = if (path == null) null else withContext(Dispatchers.IO) {
             runCatching {
-                val retriever = android.media.MediaMetadataRetriever()
+                val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(path)
-                    retriever.getFrameAtTime(
-                        1_000_000L,
-                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    ) ?: retriever.getFrameAtTime(0L)
+                    val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    if (width <= 0 || height <= 0) return@runCatching null
+                    val scale = minOf(1.0, 600.0 / maxOf(width, height))
+                    val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    if (Build.VERSION.SDK_INT >= 27) {
+                        val w = (width * scale).toInt().coerceAtLeast(1)
+                        val h = (height * scale).toInt().coerceAtLeast(1)
+                        retriever.getScaledFrameAtTime(1_000_000L, option, w, h)
+                            ?: retriever.getScaledFrameAtTime(0L, option, w, h)
+                    } else if (scale == 1.0) {
+                        retriever.getFrameAtTime(0L, option)
+                    } else {
+                        null
+                    }
                 } finally {
                     retriever.release()
                 }
@@ -108,13 +124,13 @@ fun HomeAttachmentPreview(
     val firstImage = memo.attachments.firstOrNull { it.isImage }
     val firstVideo = memo.attachments.firstOrNull { it.isVideo }
     val imageBitmap = firstImage?.let { rememberBitmap(fileFor(it)) }
-    val videoBitmap = if (firstImage == null) {
+    val videoBitmap = if (imageBitmap == null) {
         firstVideo?.let { rememberVideoFrame(fileFor(it)) }
     } else {
         null
     }
     val thumbBitmap = imageBitmap ?: videoBitmap
-    val thumbName = if (imageBitmap != null) firstImage?.fileName else firstVideo?.fileName
+    val thumbName = if (imageBitmap != null) firstImage.fileName else firstVideo?.fileName
     Column {
         if (thumbBitmap != null) {
             Spacer(Modifier.height(6.dp))
@@ -250,42 +266,53 @@ fun AttachmentEditorList(
 }
 
 /** v0.9.0：添付を他アプリで開く（FileProvider 経由で一時的に読み取りを許可する）。 */
-fun openAttachment(context: Context, file: File, mimeType: String) {
-    if (!file.exists()) return
-    val uri: Uri = FileProvider.getUriForFile(context, "app.uroboe.fileprovider", file)
+fun openAttachment(context: Context, file: File, mimeType: String): Boolean = runCatching {
+    check(file.isFile)
+    val uri = FileProvider.getUriForFile(context, "app.uroboe.fileprovider", file)
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mimeType)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "開くアプリを選ぶ"))
-    }
-}
+    context.startActivity(Intent.createChooser(intent, "開くアプリを選ぶ"))
+}.isSuccess
 
-/**
- * v0.9.0：ピッカーで選ばれた URI 群をメモへ取り込む。
- * 表示名・種類を引いて端末内へコピーする。取り込めた添付を返す。
- */
-fun importUris(context: Context, store: MemoStore, memoId: Long, uris: List<Uri>): List<Attachment> {
-    val imported = ArrayList<Attachment>()
+internal data class AttachmentImport(val memoId: Long?, val importedCount: Int)
+
+/** Called on the IO dispatcher. A failed document does not abort the rest of the selection. */
+internal fun importUris(
+    context: Context,
+    store: MemoStore,
+    memoId: Long?,
+    uris: List<Uri>,
+    draftBody: String = "",
+    playerBlockId: String? = null,
+): AttachmentImport {
+    var destination = memoId
+    var count = 0
     val resolver = context.contentResolver
     for (uri in uris) {
-        var displayName: String? = null
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) displayName = cursor.getString(idx)
+        val imported = runCatching {
+            val cursor = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            val displayName = try {
+                val index = cursor?.getColumnIndex(OpenableColumns.DISPLAY_NAME) ?: -1
+                if (cursor != null && index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            } finally {
+                cursor?.close()
             }
-        }
-        val name = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "ファイル"
-        val mime = resolver.getType(uri)
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(
-                name.substringAfterLast('.', "").lowercase()
-            )
-            ?: "application/octet-stream"
-        val stream = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: continue
-        val att = stream.use { store.importAttachment(memoId, it, name, mime) }
-        if (att != null) imported += att
+            val name = displayName ?: uri.lastPathSegment?.substringAfterLast('/') ?: "ファイル"
+            val mime = resolver.getType(uri)?.takeUnless { it == "application/octet-stream" }
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+                ?: "application/octet-stream"
+            resolver.openInputStream(uri)?.use { stream ->
+                val id = destination
+                if (id == null) {
+                    store.importIntoDraft(draftBody, stream, name, mime)?.also { destination = it.first }?.second
+                } else {
+                    store.importAttachment(id, stream, name, mime, playerBlockId = playerBlockId)
+                }
+            }
+        }.getOrNull()
+        if (imported != null) count++
     }
-    return imported
+    return AttachmentImport(destination, count)
 }
