@@ -64,5 +64,36 @@ object TestFixtures {
         reviewStage = 3,
     )
 
+    /** v0.9.0：写真添付＋ブロック（チェック／カウンター）つきメモ。 */
+    fun attachmentMemo() = Memo(
+        id = 7L,
+        body = "旅行の持ち物を確認する",
+        createdAt = NOW - 3 * HOUR,
+        lastReviewedAt = NOW - 3 * HOUR,
+        enteredActiveAt = NOW - 3 * HOUR,
+        reviewStage = 2,
+        attachments = listOf(
+            Attachment("ax1", "パスポート.jpg", "image/jpeg", 2048L, NOW - 3 * HOUR, "ax1.jpg"),
+            Attachment("ax2", "旅程.pdf", "application/pdf", 4096L, NOW - 3 * HOUR, "ax2.pdf"),
+        ),
+        blocks = listOf(
+            MemoBlock("bb1", BlockType.CHECK, items = listOf(CheckItem("充電器", true), CheckItem("薬", false))),
+            MemoBlock("bb2", BlockType.COUNTER, title = "両替", count = 3),
+        ),
+    )
+
+    /** v0.9.0：ファイルだけの添付メモ（チップ表示の確認用）。 */
+    fun fileOnlyMemo() = Memo(
+        id = 8L,
+        body = "契約書を確認する",
+        createdAt = NOW - 5 * HOUR,
+        lastReviewedAt = NOW - 5 * HOUR,
+        enteredActiveAt = NOW - 5 * HOUR,
+        reviewStage = 2,
+        attachments = listOf(
+            Attachment("ax3", "契約書.pdf", "application/pdf", 8192L, NOW - 5 * HOUR, "ax3.pdf"),
+        ),
+    )
+
     fun sampleMemos() = listOf(willDoMemo(), dueMemo(), freshMemo(), waitingMemo(), somedayMemo())
 }

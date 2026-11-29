@@ -321,4 +321,106 @@ class MemoStoreTest {
         assertEquals("復元したいメモ", store.data.value.memos.first().body)
         assertNull(store.notice.value)
     }
+
+    // ---- v0.9.0：添付とブロック ----
+
+    @Test
+    fun attachmentImportPersistsAndFileExists() {
+        val dir = tmpDir.newFolder("attach_persist")
+        val store = MemoStore(dir)
+        val t0 = 1_700_000_000_000L
+        val memo = store.addMemo("写真つきメモ", now = t0)
+        val bytes = byteArrayOf(1, 2, 3, 4, 5)
+        val att = store.importAttachment(memo.id, bytes.inputStream(), "写真.jpg", "image/jpeg", now = t0)
+        assertNotNull(att)
+        assertEquals(5L, att!!.sizeBytes)
+        assertTrue(store.attachmentFile(att).exists())
+        assertEquals(bytes.toList(), store.attachmentFile(att).readBytes().toList())
+
+        // 再読み込みでも添付のメタ情報が残る
+        val reloaded = MemoStore(dir)
+        val loaded = reloaded.data.value.memos.first().attachments
+        assertEquals(1, loaded.size)
+        assertEquals("写真.jpg", loaded.first().fileName)
+        assertEquals("image/jpeg", loaded.first().mimeType)
+        assertTrue(loaded.first().isImage)
+    }
+
+    @Test
+    fun attachmentRemoveDeletesFileAndClearsPlayerReference() {
+        val dir = tmpDir.newFolder("attach_remove")
+        val store = MemoStore(dir)
+        val t0 = 1_700_000_000_000L
+        val memo = store.addMemo("音声メモ", now = t0)
+        val att = store.importAttachment(memo.id, byteArrayOf(9, 9).inputStream(), "声.mp3", "audio/mpeg", now = t0)!!
+        store.updateBlocks(memo.id, listOf(MemoBlock("bp1", BlockType.PLAYER, attachmentId = att.id)), now = t0)
+        store.flushPendingSave()
+        assertTrue(store.attachmentFile(att).exists())
+
+        store.removeAttachment(memo.id, att.id)
+        val after = store.data.value.memos.first()
+        assertTrue(after.attachments.isEmpty())
+        assertNull(after.blocks.first().attachmentId)
+        assertFalse(store.attachmentFile(att).exists())
+    }
+
+    @Test
+    fun orphanAttachmentIsSweptOnNextLoadButUndoKeepsFileDuringSession() {
+        val dir = tmpDir.newFolder("attach_orphan")
+        val store = MemoStore(dir)
+        val t0 = 1_700_000_000_000L
+        val memo = store.addMemo("消すメモ", now = t0)
+        val att = store.importAttachment(memo.id, byteArrayOf(7).inputStream(), "a.bin", "application/octet-stream", now = t0)!!
+        val file = store.attachmentFile(att)
+        assertTrue(file.exists())
+
+        // 削除直後は「元に戻す」に備えてファイルは残る
+        store.deleteNow(memo.id)
+        assertTrue(file.exists())
+
+        // 次回起動（新しい Store）の掃除で消える
+        MemoStore(dir)
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun blocksPersistAcrossReload() {
+        val dir = tmpDir.newFolder("blocks_persist")
+        val store = MemoStore(dir)
+        val t0 = 1_700_000_000_000L
+        val memo = store.addMemo("ブロックメモ", now = t0)
+        val blocks = listOf(
+            MemoBlock("b1", BlockType.CHECK, items = listOf(CheckItem("牛乳", true), CheckItem("卵", false))),
+            MemoBlock("b2", BlockType.COUNTER, title = "スクワット", count = 12),
+            MemoBlock("b3", BlockType.CALENDAR, selectedDate = "2027-01-20"),
+            MemoBlock("b4", BlockType.CELLS, cells = listOf(listOf("a", "b"), listOf("c", "d"))),
+            MemoBlock("b5", BlockType.TOGGLE, title = "買った？", switchOn = true),
+            MemoBlock("b6", BlockType.TABS, tabs = listOf(TabItem("朝", "あさ"), TabItem("夜", "よる")), selectedTab = 1),
+        )
+        store.updateBlocks(memo.id, blocks, now = t0)
+        store.flushPendingSave()
+
+        val reloaded = MemoStore(dir)
+        val loaded = reloaded.data.value.memos.first().blocks
+        assertEquals(6, loaded.size)
+        assertEquals(1, loaded[0].items.count { it.checked })
+        assertEquals(12, loaded[1].count)
+        assertEquals("2027-01-20", loaded[2].selectedDate)
+        assertEquals("d", loaded[3].cells[1][1])
+        assertTrue(loaded[4].switchOn)
+        assertEquals(1, loaded[5].selectedTab)
+        assertEquals("☑ 1/2", loaded[0].summary)
+        assertEquals("カウンター 12", loaded[1].summary)
+    }
+
+    @Test
+    fun attachmentOnlyMemoTitleFallsBackToFileName() {
+        val memo = Memo(
+            id = 1L, body = "", createdAt = 1L,
+            attachments = listOf(
+                Attachment("a1", "領収書.pdf", "application/pdf", 100L, 1L, "a1.pdf")
+            ),
+        )
+        assertEquals("領収書.pdf", memo.title)
+    }
 }

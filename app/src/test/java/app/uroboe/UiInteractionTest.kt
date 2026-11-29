@@ -128,7 +128,13 @@ class UiInteractionTest {
         val discarded = mutableListOf<Long>()
         composeRule.setContent {
             UroboeTheme {
+                val createdIdState = androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf<Long?>(null)
+                }
                 WriteScreen(
+                    createdId = createdIdState.value,
+                    onCreatedIdChange = { createdIdState.value = it },
+                    createdMemo = null,
                     onDismiss = {},
                     onCreate = { body -> created.add(body); 42L },
                     onUpdate = { id, body -> updated.add(id to body) },

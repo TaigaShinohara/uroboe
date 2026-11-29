@@ -175,6 +175,9 @@ class ScreenshotTest {
         composeRule.setContent {
             AppShell {
                 WriteScreen(
+                    createdId = null,
+                    onCreatedIdChange = {},
+                    createdMemo = null,
                     onDismiss = {},
                     onCreate = { 1L },
                     onUpdate = { _, _ -> },
@@ -261,6 +264,64 @@ class ScreenshotTest {
         composeRule.onNodeWithText("まだやらない").assertDoesNotExist()
         composeRule.onNodeWithText("やった").assertDoesNotExist()
         assertNodeHealthy("忘れかけています", substring = true)
+    }
+
+    /**
+     * v0.9.0：ホームのカードに添付（写真サムネイル／ファイルチップ）と
+     * ブロック要約チップが出ることを確かめる。
+     */
+    @Test
+    fun home_withAttachmentsAndBlocks() {
+        // 実物の画像ファイルを用意し、解決関数で渡す（サムネイルのデコード経路も通す）
+        val pngFile = File.createTempFile("uroboe-test-thumb", ".jpg")
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(106, 63, 160))
+        java.io.FileOutputStream(pngFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        composeRule.setContent {
+            AppShell {
+                SingleScreen(
+                    data = StoreData(listOf(TestFixtures.attachmentMemo(), TestFixtures.fileOnlyMemo())),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    attachmentFile = { att -> if (att.isImage) pngFile else null },
+                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
+                    onMoveToActive = {}, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                    onWipe = {}, onAbout = {}, onExport = {},
+                )
+            }
+        }
+        capture("home_attachments")
+        assertNodeHealthy("旅行の持ち物を確認する")
+        assertNodeHealthy("☑ 1/2", substring = true)
+        assertNodeHealthy("カウンター 3", substring = true)
+        assertNodeHealthy("契約書.pdf", substring = true)
+    }
+
+    /**
+     * v0.9.0：編集画面に添付ボタンとブロック（チェック／カウンター）が
+     * 並び、潰れていないことを確かめる。
+     */
+    @Test
+    fun editScreen_withBlocks() {
+        composeRule.setContent {
+            AppShell {
+                EditScreen(
+                    memo = TestFixtures.attachmentMemo(),
+                    now = TestFixtures.NOW,
+                    onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {},
+                    onDefer = {}, onComplete = {}, onToggleLowPriority = {},
+                    onRequestDelete = {},
+                )
+            }
+        }
+        capture("edit_blocks")
+        assertNodeHealthy("写真を追加")
+        assertNodeHealthy("ファイルを追加")
+        assertNodeHealthy("チェックボックス")
+        // カウンター block はスクロール領域の下の方にあり、この画面高では写らない
+        // （ホームの要約チップ「カウンター 3」とストアの永続化テストで担保する）
+        assertNodeHealthy("項目を追加", substring = true)
     }
 
     /**
