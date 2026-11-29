@@ -490,21 +490,36 @@ fun UroboeApp(store: MemoStore) {
                 store.setWillDo(detailMemo.id)
                 detailId = null
                 now = store.effectiveNow()
-                store.postNotice("「そろそろやる」に決めました", "元に戻す", snapshot)
+                // v0.10.2：ボタンの説明文はスナックバー側で伝える（ボタンは1行化した）
+                store.postNotice("「そろそろやる」に決めました（いちばん上に固定されます）", "元に戻す", snapshot)
             },
             onDefer = {
                 val snapshot = detailMemo
+                // 押した後に次に浮上する時期（節目到達時は次ステージの間隔、未到達時は今の間隔）
+                val nextStage = if (MemoLogic.isDueForReview(detailMemo, now)) {
+                    (detailMemo.reviewStage + 1).coerceAtMost(MemoLogic.FORGETTING_INTERVALS_MS.lastIndex)
+                } else {
+                    detailMemo.reviewStage
+                }
+                val wasCommitted = detailMemo.willDoAt != null
                 store.deferToNextStage(detailMemo.id)
                 detailId = null
                 now = store.effectiveNow()
-                store.postNotice("「まだやらない」にしました", "元に戻す", snapshot)
+                store.postNotice(
+                    if (wasCommitted) {
+                        "「まだやらない」にしました（固定を外して後まわし）"
+                    } else {
+                        "「まだやらない」にしました（次は約${intervalShortLabel(MemoLogic.FORGETTING_INTERVALS_MS[nextStage])}後に浮上）"
+                    },
+                    "元に戻す", snapshot,
+                )
             },
             onComplete = {
                 val snapshot = detailMemo
                 store.deleteNow(detailMemo.id)
                 detailId = null
                 now = store.effectiveNow()
-                store.postNotice("「やった」で片づけました", "元に戻す", snapshot)
+                store.postNotice("「やった」で片づけました（一覧から消えます）", "元に戻す", snapshot)
             },
             onToggleLowPriority = { lowPriority ->
                 val snapshot = detailMemo
@@ -512,9 +527,9 @@ fun UroboeApp(store: MemoStore) {
                 detailId = null
                 now = store.effectiveNow()
                 if (lowPriority) {
-                    store.postNotice("「いつかやればいい」へ保留しました", "元に戻す", snapshot)
+                    store.postNotice("「いつかやればいい」へ保留しました（自動では浮かんでこない）", "元に戻す", snapshot)
                 } else {
-                    store.postNotice("「そろそろやろう」へ戻しました", "元に戻す", snapshot)
+                    store.postNotice("「そろそろやろう」へ戻しました（先頭に戻って浮上を待つ）", "元に戻す", snapshot)
                 }
             },
             onRequestDelete = {
@@ -724,7 +739,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.10.1\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.10.2\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
                         "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。\n\n" +
@@ -1664,15 +1679,16 @@ fun WriteScreen(
 private enum class DetailButtonKind { Filled, Tonal, Outlined, Danger }
 
 /**
- * 詳細画面の操作ボタン（v0.6.0）。
- * 「ボタンが何か分からない」という本人の声に応え、主ラベルに
- * 「押すとどうなるか」の一言キャプションを2段で添える。強調は M3 の階層
- * （Filled＝主役／Tonal＝完了／Outlined＝副次／Danger＝削除）に従う。
+ * 詳細画面の操作ボタン（v0.6.0、v0.10.2 で1行化）。
+ * 当初は「押すとどうなるか」の一言キャプションを2段で添えていたが、本人の指摘
+ * （2026-11-29「見づらい」）で説明文はボタンから外し、押した後のスナックバーで
+ * 伝える形に変更。ボタン内は専用アイコン＋ラベル1行だけにする。
+ * 強調は M3 の階層（Filled＝主役／Tonal＝完了／Outlined＝副次／Danger＝削除）に従う。
  */
 @Composable
 private fun DetailActionButton(
     text: String,
-    caption: String,
+    icon: ActionIconKind,
     onClick: () -> Unit,
     kind: DetailButtonKind,
     modifier: Modifier = Modifier,
@@ -1685,19 +1701,13 @@ private fun DetailActionButton(
         onClick()
     }
     val content: @Composable () -> Unit = {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ActionIcon(icon, LocalContentColor.current)
+            Spacer(Modifier.width(6.dp))
             Text(
                 text,
                 style = MaterialTheme.typography.labelLarge,
                 // v0.7.1（U-5）：フォント拡大時に切れないよう2行まで許す
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                caption,
-                style = MaterialTheme.typography.bodySmall,
-                // v0.7.1（U-1）：alpha 0.75 だと全種で AA（4.5:1）未満になるため不透明で描く
-                color = LocalContentColor.current,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2063,16 +2073,10 @@ fun EditScreen(
             // v0.8.1：キーボード表示中は操作ボタン一式を隠す（actionsVisible）
             if (actionsVisible) {
             if (!memo.lowPriority) {
-                // v0.6.0：各ボタンに「押すとどうなるか」の一言を添えた（本人の「何か良くわからない」への対応）。
+                // v0.10.2：ボタンはアイコン＋ラベル1行だけ（旧 v0.6.0 の2段キャプションは
+                // 本人の指摘「見づらい」で廃止）。説明は押した後のスナックバーで伝える。
                 // 主役は「そろそろやる／まだやらない」の選択（v0.4.3）。完了は「やった」。
                 val committed = memo.willDoAt != null
-                // 「まだやらない」を押した後に次に浮上する時期（節目到達時は次ステージの間隔、未到達時は今の間隔）
-                val nextStage = if (MemoLogic.isDueForReview(memo, now)) {
-                    (memo.reviewStage + 1).coerceAtMost(MemoLogic.FORGETTING_INTERVALS_MS.lastIndex)
-                } else {
-                    memo.reviewStage
-                }
-                val deferCaption = "次は約${intervalShortLabel(MemoLogic.FORGETTING_INTERVALS_MS[nextStage])}後に浮上"
                 Row(
                     Modifier.fillMaxWidth().padding(top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2081,7 +2085,7 @@ fun EditScreen(
                     if (committed) {
                         DetailActionButton(
                             text = "やった",
-                            caption = "一覧から消える",
+                            icon = ActionIconKind.CheckCircle,
                             onClick = onComplete,
                             hapticType = HapticFeedbackType.LongPress,
                             kind = DetailButtonKind.Filled,
@@ -2090,7 +2094,7 @@ fun EditScreen(
                     } else {
                         DetailActionButton(
                             text = "そろそろやる",
-                            caption = "いちばん上に固定",
+                            icon = ActionIconKind.ToTop,
                             onClick = onWillDo,
                             kind = DetailButtonKind.Filled,
                             modifier = Modifier.weight(1f),
@@ -2098,7 +2102,7 @@ fun EditScreen(
                     }
                     DetailActionButton(
                         text = "まだやらない",
-                        caption = if (committed) "固定を外して後まわし" else deferCaption,
+                        icon = ActionIconKind.Clock,
                         onClick = onDefer,
                         kind = DetailButtonKind.Outlined,
                         modifier = Modifier.weight(1f),
@@ -2112,7 +2116,7 @@ fun EditScreen(
                     DetailActionButton(
                         // v0.7.1（U-6）：名称はセクション名（正式名）に統一する
                         text = "いつかやればいいへ",
-                        caption = "自動では浮かんでこない",
+                        icon = ActionIconKind.Bookmark,
                         onClick = { onToggleLowPriority(true) },
                         kind = DetailButtonKind.Outlined,
                         modifier = Modifier.weight(1f),
@@ -2120,7 +2124,7 @@ fun EditScreen(
                     if (!committed) {
                         DetailActionButton(
                             text = "やった",
-                            caption = "一覧から消える",
+                            icon = ActionIconKind.CheckCircle,
                             onClick = onComplete,
                             hapticType = HapticFeedbackType.LongPress,
                             kind = DetailButtonKind.Tonal,
@@ -2136,14 +2140,14 @@ fun EditScreen(
                 ) {
                     DetailActionButton(
                         text = "そろそろやろうへ戻す",
-                        caption = "先頭に戻って浮上を待つ",
+                        icon = ActionIconKind.Undo,
                         onClick = { onToggleLowPriority(false) },
                         kind = DetailButtonKind.Tonal,
                         modifier = Modifier.weight(1f),
                     )
                     DetailActionButton(
                         text = "削除する",
-                        caption = "完全削除・戻せない",
+                        icon = ActionIconKind.Trash,
                         onClick = onRequestDelete,
                         kind = DetailButtonKind.Danger,
                         modifier = Modifier.weight(1f),
