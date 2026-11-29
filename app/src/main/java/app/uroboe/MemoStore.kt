@@ -49,6 +49,11 @@ class MemoStore(private val baseDir: File) {
     private val prevFile = File(baseDir, "memos.json.prev")
     private val tmpFile = File(baseDir, "memos.json.tmp")
 
+    /** v0.9.0：添付ファイルの実体の置き場（filesDir/attachments）。 */
+    val attachmentsDir = File(baseDir, "attachments")
+
+    private var attachmentSeq: Long = 0L
+
     private val _data = MutableStateFlow(StoreData())
     val data: StateFlow<StoreData> = _data
 
@@ -83,8 +88,114 @@ class MemoStore(private val baseDir: File) {
 
     init {
         baseDir.mkdirs()
+        attachmentsDir.mkdirs()
         load()
         effectiveNow()
+        // v0.9.0：どのメモからも参照されていない添付ファイルは起動時に掃除する。
+        // 削除（やった等）の直後は「元に戻す」で戻せるようファイルを残し、掃除は次回起動に寄せる。
+        sweepOrphanAttachments()
+    }
+
+    /** v0.9.0：添付の実ファイル。 */
+    fun attachmentFile(attachment: Attachment): File = File(attachmentsDir, attachment.localName)
+
+    private fun sweepOrphanAttachments() {
+        val referenced = _data.value.memos.flatMap { m -> m.attachments.map { it.localName } }.toSet()
+        attachmentsDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name !in referenced) runCatching { f.delete() }
+        }
+    }
+
+    private fun newAttachmentId(): String {
+        attachmentSeq++
+        val raw = (System.nanoTime() and Long.MAX_VALUE) + attachmentSeq * 131L
+        return "a" + raw.toString(36)
+    }
+
+    /** v0.9.0：ブロック等の新規ID。 */
+    fun newBlockId(): String {
+        attachmentSeq++
+        val raw = (System.nanoTime() and Long.MAX_VALUE) + attachmentSeq * 977L
+        return "b" + raw.toString(36)
+    }
+
+    /**
+     * v0.9.0：添付を1件取り込む（ストリームを端末内へコピーし、メモに登録する）。
+     * 上限（件数・サイズ）を超えたら null を返し、呼び出し側が知らせる。
+     */
+    @Synchronized
+    fun importAttachment(
+        memoId: Long,
+        input: java.io.InputStream,
+        fileName: String,
+        mimeType: String,
+        now: Long = effectiveNow(),
+    ): Attachment? {
+        val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return null
+        if (memo.attachments.size >= MemoLogic.MAX_ATTACHMENTS) return null
+        val safeName = fileName.ifBlank { "ファイル" }
+        val ext = safeName.substringAfterLast('.', "").lowercase()
+            .filter { it.isLetterOrDigit() }.take(10)
+        val id = newAttachmentId()
+        val localName = if (ext.isNotEmpty()) "$id.$ext" else id
+        val target = File(attachmentsDir, localName)
+        var size = 0L
+        try {
+            FileOutputStream(target).use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    size += read
+                    if (size > MemoLogic.MAX_ATTACHMENT_BYTES) {
+                        runCatching { target.delete() }
+                        return null
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+        } catch (_: Exception) {
+            runCatching { target.delete() }
+            return null
+        }
+        val attachment = Attachment(
+            id = id,
+            fileName = safeName,
+            mimeType = mimeType.ifBlank { "application/octet-stream" },
+            sizeBytes = size,
+            addedAt = now,
+            localName = localName,
+        )
+        update({ it.copy(attachments = it.attachments + attachment, updatedAt = now) }, memoId)
+        return attachment
+    }
+
+    /** v0.9.0：添付を外す（実ファイルもその場で消す。添付の取り外しに Undo は付けない）。 */
+    @Synchronized
+    fun removeAttachment(memoId: Long, attachmentId: String) {
+        val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return
+        val target = memo.attachments.firstOrNull { it.id == attachmentId } ?: return
+        update(
+            {
+                it.copy(
+                    attachments = it.attachments.filterNot { a -> a.id == attachmentId },
+                    // プレイヤーが指していた添付が消えたら参照も外す
+                    blocks = it.blocks.map { b ->
+                        if (b.attachmentId == attachmentId) b.copy(attachmentId = null) else b
+                    },
+                )
+            },
+            memoId,
+        )
+        runCatching { attachmentFile(target).delete() }
+    }
+
+    /** v0.9.0：ブロック一式を差し替える（編集はキー入力が続くため保存は間引く）。 */
+    @Synchronized
+    fun updateBlocks(id: Long, blocks: List<MemoBlock>, now: Long = effectiveNow()) {
+        update({ it.copy(blocks = blocks, updatedAt = now) }, id, deferredSave = true)
     }
 
     /**
@@ -291,6 +402,9 @@ class MemoStore(private val baseDir: File) {
                 body = current.body,
                 question = current.question,
                 answer = current.answer,
+                // v0.9.0：添付とブロックも本文と同じく現在の値を守る
+                attachments = current.attachments,
+                blocks = current.blocks,
                 updatedAt = current.updatedAt,
             )
             _data.value.memos.map { if (it.id == memo.id) merged else it }
@@ -309,6 +423,8 @@ class MemoStore(private val baseDir: File) {
         quarantinedRaw = emptyList()
         reunionDismissedKey = null
         _reunionDismissed.value = null
+        // v0.9.0：全消しは Undo 対象外なので、添付の実ファイルもその場で消す
+        attachmentsDir.listFiles()?.forEach { f -> runCatching { f.delete() } }
         save()
     }
 
@@ -337,6 +453,24 @@ class MemoStore(private val baseDir: File) {
             o.put("enteredActiveAt", m.enteredActiveAt)
             o.put("willDoAt", m.willDoAt ?: JSONObject.NULL)
             o.put("reunions", m.reunions)
+            // v0.9.0：添付（メタ情報のみ。実体は attachments フォルダ）とブロック
+            val atts = JSONArray()
+            for (a in m.attachments) {
+                val ao = JSONObject()
+                ao.put("id", a.id)
+                ao.put("fileName", a.fileName)
+                ao.put("mimeType", a.mimeType)
+                ao.put("sizeBytes", a.sizeBytes)
+                ao.put("addedAt", a.addedAt)
+                ao.put("localName", a.localName)
+                atts.put(ao)
+            }
+            o.put("attachments", atts)
+            val blks = JSONArray()
+            for (b in m.blocks) {
+                blks.put(blockToJson(b))
+            }
+            o.put("blocks", blks)
             arr.put(o)
         }
         // S-10：読み込めなかった要素は原文のまま書き戻し、保存のたびに消えていかないようにする
@@ -346,6 +480,86 @@ class MemoStore(private val baseDir: File) {
         }
         root.put("memos", arr)
         return root
+    }
+
+    // ---- v0.9.0：ブロックの JSON 変換 ----
+
+    private fun blockToJson(b: MemoBlock): JSONObject {
+        val o = JSONObject()
+        o.put("id", b.id)
+        o.put("type", b.type.name)
+        o.put("title", b.title)
+        o.put("text", b.text)
+        val items = JSONArray()
+        for (item in b.items) {
+            val io = JSONObject()
+            io.put("text", item.text)
+            io.put("checked", item.checked)
+            items.put(io)
+        }
+        o.put("items", items)
+        o.put("switchOn", b.switchOn)
+        val tabs = JSONArray()
+        for (tab in b.tabs) {
+            val to = JSONObject()
+            to.put("title", tab.title)
+            to.put("text", tab.text)
+            tabs.put(to)
+        }
+        o.put("tabs", tabs)
+        o.put("selectedTab", b.selectedTab)
+        o.put("count", b.count)
+        o.put("selectedDate", b.selectedDate ?: JSONObject.NULL)
+        val cells = JSONArray()
+        for (row in b.cells) {
+            val ro = JSONArray()
+            for (cell in row) ro.put(cell)
+            cells.put(ro)
+        }
+        o.put("cells", cells)
+        o.put("attachmentId", b.attachmentId ?: JSONObject.NULL)
+        return o
+    }
+
+    private fun blockFromJson(o: JSONObject): MemoBlock? {
+        val type = runCatching { BlockType.valueOf(o.getString("type")) }.getOrNull() ?: return null
+        val items = ArrayList<CheckItem>()
+        o.optJSONArray("items")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val io = arr.optJSONObject(i) ?: continue
+                items += CheckItem(io.optString("text", ""), io.optBoolean("checked", false))
+            }
+        }
+        val tabs = ArrayList<TabItem>()
+        o.optJSONArray("tabs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val to = arr.optJSONObject(i) ?: continue
+                tabs += TabItem(to.optString("title", ""), to.optString("text", ""))
+            }
+        }
+        val cells = ArrayList<List<String>>()
+        o.optJSONArray("cells")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val ro = arr.optJSONArray(i) ?: continue
+                val row = ArrayList<String>()
+                for (j in 0 until ro.length()) row += ro.optString(j, "")
+                cells += row
+            }
+        }
+        return MemoBlock(
+            id = o.optString("id").ifBlank { return null },
+            type = type,
+            title = o.optString("title", ""),
+            text = o.optString("text", ""),
+            items = items,
+            switchOn = o.optBoolean("switchOn", false),
+            tabs = tabs,
+            selectedTab = o.optInt("selectedTab", 0),
+            count = o.optInt("count", 0),
+            selectedDate = if (o.isNull("selectedDate")) null else o.optString("selectedDate").ifBlank { null },
+            cells = cells,
+            attachmentId = if (o.isNull("attachmentId")) null else o.optString("attachmentId").ifBlank { null },
+        )
     }
 
     private data class Parsed(
@@ -409,6 +623,31 @@ class MemoStore(private val baseDir: File) {
                         val question = if (hasNewSchema) rawQuestion else rawQuestion?.takeIf { s -> s != "null" }
                         val answer = if (hasNewSchema) rawAnswer else rawAnswer?.takeIf { s -> s != "null" }
 
+                        // v0.9.0：添付とブロック（旧データには無いので空でよい）
+                        val attachments = ArrayList<Attachment>()
+                        it.optJSONArray("attachments")?.let { aArr ->
+                            for (ai in 0 until aArr.length()) {
+                                val ao = aArr.optJSONObject(ai) ?: continue
+                                val aid = ao.optString("id").ifBlank { continue }
+                                val local = ao.optString("localName").ifBlank { continue }
+                                attachments += Attachment(
+                                    id = aid,
+                                    fileName = ao.optString("fileName", "ファイル"),
+                                    mimeType = ao.optString("mimeType", "application/octet-stream"),
+                                    sizeBytes = ao.optLong("sizeBytes", 0L),
+                                    addedAt = ao.optLong("addedAt", createdAt),
+                                    localName = local,
+                                )
+                            }
+                        }
+                        val blocks = ArrayList<MemoBlock>()
+                        it.optJSONArray("blocks")?.let { bArr ->
+                            for (bi in 0 until bArr.length()) {
+                                val bo = bArr.optJSONObject(bi) ?: continue
+                                blockFromJson(bo)?.let { blocks += it }
+                            }
+                        }
+
                         Memo(
                             id = it.getLong("id"),
                             body = it.optString("body", ""),
@@ -424,6 +663,8 @@ class MemoStore(private val baseDir: File) {
                             // v0.4.3：「そろそろやる」宣言時刻。旧データには無いので null。
                             willDoAt = if (it.isNull("willDoAt")) null else it.optLong("willDoAt").takeIf { v -> v > 0L },
                             reunions = it.optInt("reunions", 0).coerceAtLeast(0),
+                            attachments = attachments,
+                            blocks = blocks,
                         )
                     }.getOrNull()
                 }

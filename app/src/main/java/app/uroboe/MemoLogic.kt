@@ -3,6 +3,75 @@ package app.uroboe
 import java.time.Instant
 import java.time.ZoneId
 
+/** v0.9.0：メモへの添付ファイル。実体は端末内の attachments フォルダにコピーして保持する。 */
+data class Attachment(
+    /** 添付ごとの一意ID（英数字のみ）。実ファイル名の元になる。 */
+    val id: String,
+    /** 元の表示名（例: 写真.jpg、領収書.pdf）。 */
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val addedAt: Long,
+    /** 端末内に保存したファイル名（attachments フォルダ内）。 */
+    val localName: String,
+) {
+    val isImage: Boolean get() = mimeType.startsWith("image/")
+    val isAudio: Boolean get() = mimeType.startsWith("audio/")
+    val isVideo: Boolean get() = mimeType.startsWith("video/")
+    val isMedia: Boolean get() = isAudio || isVideo
+}
+
+/** v0.9.0：メモの中で使える部品（ブロック）の種類。 */
+enum class BlockType { CHECK, TOGGLE, TABS, CARD, COUNTER, CALENDAR, CELLS, PLAYER }
+
+data class CheckItem(val text: String, val checked: Boolean = false)
+
+data class TabItem(val title: String, val text: String = "")
+
+/**
+ * v0.9.0：メモ内ブロック。種類ごとに使うフィールドだけが意味を持つ（他は既定値）。
+ * 状態（チェック・スイッチ・数字・選択タブ・選択日・セル内容）はメモと一緒に保存される。
+ */
+data class MemoBlock(
+    val id: String,
+    val type: BlockType,
+    /** ラベル／見出し（トグル・カウンター・カード・プレイヤー等）。 */
+    val title: String = "",
+    /** 本文（カード・トグルの補足など）。 */
+    val text: String = "",
+    /** CHECK：項目リスト。 */
+    val items: List<CheckItem> = emptyList(),
+    /** TOGGLE：ON/OFF。 */
+    val switchOn: Boolean = false,
+    /** TABS：タブ一覧と選択中。 */
+    val tabs: List<TabItem> = emptyList(),
+    val selectedTab: Int = 0,
+    /** COUNTER：現在の数。 */
+    val count: Int = 0,
+    /** CALENDAR：選んだ日（yyyy-MM-dd）。未選択は null。 */
+    val selectedDate: String? = null,
+    /** CELLS：表（行×列の文字列）。 */
+    val cells: List<List<String>> = emptyList(),
+    /** PLAYER：再生する添付のID。 */
+    val attachmentId: String? = null,
+) {
+    /** ホームのカードに出す短い要約（例: ☑ 2/5）。 */
+    val summary: String
+        get() = when (type) {
+            BlockType.CHECK -> {
+                val done = items.count { it.checked }
+                "☑ $done/${items.size}"
+            }
+            BlockType.TOGGLE -> if (switchOn) "トグル ON" else "トグル OFF"
+            BlockType.TABS -> "タブ ${tabs.size}"
+            BlockType.CARD -> "カード"
+            BlockType.COUNTER -> "カウンター $count"
+            BlockType.CALENDAR -> selectedDate?.let { "📅 " + it.replace("-", "/") } ?: "カレンダー"
+            BlockType.CELLS -> "表 ${cells.size}×${cells.maxOfOrNull { it.size } ?: 0}"
+            BlockType.PLAYER -> "▶ プレイヤー"
+        }
+}
+
 /**
  * メモのデータモデル。
  * メモは自動消滅せず、通常は上段（「そろそろやろう」・忘却曲線順）、
@@ -29,10 +98,23 @@ data class Memo(
     val willDoAt: Long? = null,
     /** 節目を越えて「まだやらない」を送った累計回数。 */
     val reunions: Int = 0,
+    /** v0.9.0：添付ファイル（写真・その他）。 */
+    val attachments: List<Attachment> = emptyList(),
+    /** v0.9.0：メモ内ブロック。 */
+    val blocks: List<MemoBlock> = emptyList(),
 ) {
     val isQuiz: Boolean get() = !question.isNullOrBlank()
-    /** 一覧で見せる題名（質問か本文の最初の空でない行）。 */
-    val title: String get() = (question ?: body).lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */
+    val title: String
+        get() {
+            val fromText = (question ?: body).lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (fromText.isNotEmpty()) return fromText
+            attachments.firstOrNull()?.let { return it.fileName }
+            blocks.firstOrNull()?.let { b ->
+                return b.title.ifBlank { MemoLogic.blockTypeLabel(b.type) }
+            }
+            return ""
+        }
     /** 表示本文（クイズ形式なら答え、通常は本文）。 */
     val displayBody: String get() = if (isQuiz) (answer ?: "") else body
 }
@@ -59,6 +141,34 @@ object MemoLogic {
 
     /** 上段で「忘れかけ」ピンクピルを付ける最大件数（画面のピンク氾濫を防ぐ）。 */
     const val MAX_DUE_HIGHLIGHTS = 3
+
+    /** v0.9.0：添付の上限（1メモあたり件数／1ファイルのバイト数）。 */
+    const val MAX_ATTACHMENTS = 10
+    const val MAX_ATTACHMENT_BYTES = 25L * 1024 * 1024
+
+    /** v0.9.0：種類ごとの新規ブロックの初期形。 */
+    fun newBlock(type: BlockType, id: String): MemoBlock = when (type) {
+        BlockType.CHECK -> MemoBlock(id, type, items = listOf(CheckItem(""), CheckItem("")))
+        BlockType.TOGGLE -> MemoBlock(id, type, title = "")
+        BlockType.TABS -> MemoBlock(id, type, tabs = listOf(TabItem("タブ1"), TabItem("タブ2")))
+        BlockType.CARD -> MemoBlock(id, type)
+        BlockType.COUNTER -> MemoBlock(id, type)
+        BlockType.CALENDAR -> MemoBlock(id, type)
+        BlockType.CELLS -> MemoBlock(id, type, cells = listOf(listOf("", ""), listOf("", "")))
+        BlockType.PLAYER -> MemoBlock(id, type)
+    }
+
+    /** ブロック種の表示名。 */
+    fun blockTypeLabel(type: BlockType): String = when (type) {
+        BlockType.CHECK -> "チェックボックス"
+        BlockType.TOGGLE -> "トグル"
+        BlockType.TABS -> "タブ切り替え"
+        BlockType.CARD -> "カード"
+        BlockType.COUNTER -> "カウンター"
+        BlockType.CALENDAR -> "カレンダー"
+        BlockType.CELLS -> "セル（表）"
+        BlockType.PLAYER -> "プレイヤー"
+    }
 
     /** 忘却曲線に沿った再浮上インターバル（1時間・1日・3日・7日・14日・30日・60日）。 */
     val FORGETTING_INTERVALS_MS = listOf(
