@@ -388,7 +388,8 @@ class ScreenshotTest {
             }
         }
         capture("edit_largefont")
-        assertNodeHealthy("次は約60日後に浮上", substring = true)
+        // v0.10.2：ボタンの説明キャプションは廃止（スナックバーで伝える）。ラベル1行だけが表示されること
+        assertNodeHealthy("そろそろやる")
         assertNodeHealthy("まだやらない")
         assertNodeHealthy("やった")
     }
