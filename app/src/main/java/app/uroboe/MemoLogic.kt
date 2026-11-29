@@ -102,6 +102,8 @@ data class Memo(
     val attachments: List<Attachment> = emptyList(),
     /** v0.9.0：メモ内ブロック。 */
     val blocks: List<MemoBlock> = emptyList(),
+    /** v0.10.1：自動カバーのデザインずらし（［別のデザインにする］で +1 される）。 */
+    val coverSeed: Int = 0,
 ) {
     val isQuiz: Boolean get() = !question.isNullOrBlank()
     /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */

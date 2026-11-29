@@ -68,8 +68,9 @@ object CoverLogic {
         return ((x and Long.MAX_VALUE) % n).toInt()
     }
 
-    fun specFor(id: Long, title: String): CoverSpec {
-        val seed = title.hashCode().toLong() * 31L + id * 2654435761L
+    fun specFor(id: Long, title: String, coverSeed: Int = 0): CoverSpec {
+        val seed = title.hashCode().toLong() * 31L + id * 2654435761L +
+            coverSeed.toLong() * 974634211L
         val glyph = title.firstOrNull { it.isLetterOrDigit() }?.toString() ?: "✎"
         return CoverSpec(
             colorIndex = pick(seed, 1, PALETTES.size),
@@ -83,7 +84,7 @@ object CoverLogic {
 
 @Composable
 fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
-    val spec = CoverLogic.specFor(memo.id, memo.title)
+    val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed)
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
     val bg = Color(bgArgb.toInt())
     val ink = Color(inkArgb.toInt())
@@ -241,5 +242,32 @@ fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
                 .align(if (spec.flip) Alignment.BottomEnd else Alignment.BottomStart)
                 .padding(horizontal = 12.dp, vertical = 4.dp),
         )
+    }
+}
+
+/**
+ * v0.10.1：編集系の画面に出す「サムネ（自動カバー）」設定。
+ * 画像・動画の添付があるメモはそちらがサムネになるので、この欄は出さない。
+ * 全体設定でカバーがオフの時も出さない。
+ */
+@Composable
+fun CoverSettingSection(
+    memo: Memo,
+    coverEnabled: Boolean,
+    onReroll: () -> Unit,
+) {
+    if (!coverEnabled) return
+    if (memo.attachments.any { it.isImage || it.isVideo }) return
+    androidx.compose.foundation.layout.Column {
+        Text(
+            "サムネ（自動カバー）",
+            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+            color = Palette.Accent,
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+        CoverArt(memo)
+        androidx.compose.material3.TextButton(onClick = onReroll) {
+            Text("別のデザインにする", color = Palette.Accent)
+        }
     }
 }

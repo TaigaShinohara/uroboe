@@ -67,27 +67,57 @@ fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
     return bitmap
 }
 
+/** v0.10.1：動画ファイルの1場面を取り出す（サムネイル用）。 */
+@Composable
+fun rememberVideoFrame(file: File?): Bitmap? {
+    val path = file?.absolutePath
+    val modified = file?.lastModified() ?: 0L
+    val bitmap by produceState<Bitmap?>(initialValue = null, path, modified) {
+        value = if (path == null) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(path)
+                    retriever.getFrameAtTime(
+                        1_000_000L,
+                        android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    ) ?: retriever.getFrameAtTime(0L)
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+        }
+    }
+    return bitmap
+}
+
 /**
- * ホームのカードに出すビジュアル。
- * 画像の添付があれば先頭画像をサムネイルで大きく、残り件数をバッジで（v0.9.0）。
- * 画像が無ければ v0.10.0 の自動カバー（題名から決まる色・模様・頭文字）を出し、
- * ファイルの添付があれば、その下にファイル名チップを1行出す。
+ * ホームのカードに出すビジュアル。優先順位は
+ * ①画像の添付（先頭画像のサムネイル、v0.9.0）
+ * ②動画の添付（1場面のサムネイル、v0.10.1）
+ * ③自動カバー（題名から決まる色・模様・頭文字、v0.10.0。全体設定でオフにもできる）
+ * 画像・動画が読み込めなかった時は次の候補へ落とす。
+ * ファイルの添付があれば、カバーの下にファイル名チップを1行出す。
  */
 @Composable
 fun HomeAttachmentPreview(
     memo: Memo,
     fileFor: (Attachment) -> File?,
+    coverEnabled: Boolean = true,
 ) {
     val firstImage = memo.attachments.firstOrNull { it.isImage }
+    val firstVideo = memo.attachments.firstOrNull { it.isVideo }
+    val imageBitmap = firstImage?.let { rememberBitmap(fileFor(it)) }
+    val videoBitmap = if (firstImage == null) {
+        firstVideo?.let { rememberVideoFrame(fileFor(it)) }
+    } else {
+        null
+    }
+    val thumbBitmap = imageBitmap ?: videoBitmap
+    val thumbName = if (imageBitmap != null) firstImage?.fileName else firstVideo?.fileName
     Column {
-        Spacer(Modifier.height(6.dp))
-        if (firstImage == null) {
-            CoverArt(memo)
-            if (memo.attachments.isEmpty()) return@Column
+        if (thumbBitmap != null) {
             Spacer(Modifier.height(6.dp))
-        }
-        if (firstImage != null) {
-            val bitmap = rememberBitmap(fileFor(firstImage))
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -95,13 +125,28 @@ fun HomeAttachmentPreview(
                     .clip(RoundedCornerShape(10.dp))
                     .background(Palette.Line),
             ) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = firstImage.fileName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().height(84.dp),
-                    )
+                Image(
+                    bitmap = thumbBitmap.asImageBitmap(),
+                    contentDescription = thumbName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(84.dp),
+                )
+                if (imageBitmap == null) {
+                    // 動画サムネには再生マークを付ける
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Palette.Ink.copy(alpha = 0.75f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "▶ 動画",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.ui.graphics.Color.White,
+                        )
+                    }
                 }
                 if (memo.attachments.size > 1) {
                     Box(
@@ -120,7 +165,12 @@ fun HomeAttachmentPreview(
                     }
                 }
             }
-        } else {
+        } else if (coverEnabled) {
+            Spacer(Modifier.height(6.dp))
+            CoverArt(memo)
+        }
+        if (thumbBitmap == null && memo.attachments.isNotEmpty()) {
+            if (coverEnabled) Spacer(Modifier.height(6.dp)) else Spacer(Modifier.height(6.dp))
             val first = memo.attachments.first()
             Box(
                 Modifier

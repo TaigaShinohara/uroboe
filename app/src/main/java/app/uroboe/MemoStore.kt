@@ -69,6 +69,25 @@ class MemoStore(private val baseDir: File) {
     private val _reunionDismissed = MutableStateFlow<String?>(null)
     val reunionDismissed: StateFlow<String?> = _reunionDismissed
 
+    /** v0.10.1：自動カバーの全体オン/オフ（root に永続化）。 */
+    private var coverEnabledFlag: Boolean = true
+
+    private val _coverEnabled = MutableStateFlow(true)
+    val coverEnabled: StateFlow<Boolean> = _coverEnabled
+
+    @Synchronized
+    fun setCoverEnabled(enabled: Boolean) {
+        coverEnabledFlag = enabled
+        _coverEnabled.value = enabled
+        save()
+    }
+
+    /** v0.10.1：メモのカバーを次のデザインへずらす。 */
+    @Synchronized
+    fun rerollCover(id: Long, now: Long = effectiveNow()) {
+        update({ it.copy(coverSeed = it.coverSeed + 1, updatedAt = now) }, id)
+    }
+
     private var maxSeen: Long = 0L
     private var noticeSeq: Long = 0L
 
@@ -437,6 +456,7 @@ class MemoStore(private val baseDir: File) {
         root.put("maxSeen", maxSeen)
         root.put("schemaVersion", 2)
         root.put("reunionDismissed", reunionDismissedKey ?: JSONObject.NULL)
+        root.put("coverEnabled", coverEnabledFlag)
         val arr = JSONArray()
         for (m in _data.value.memos) {
             val o = JSONObject()
@@ -471,6 +491,7 @@ class MemoStore(private val baseDir: File) {
                 blks.put(blockToJson(b))
             }
             o.put("blocks", blks)
+            o.put("coverSeed", m.coverSeed)
             arr.put(o)
         }
         // S-10：読み込めなかった要素は原文のまま書き戻し、保存のたびに消えていかないようにする
@@ -568,6 +589,7 @@ class MemoStore(private val baseDir: File) {
         val skipped: Int,
         val quarantined: List<String> = emptyList(),
         val reunionDismissed: String? = null,
+        val coverEnabled: Boolean = true,
     )
 
     private fun parseFile(f: File): Parsed? {
@@ -665,6 +687,7 @@ class MemoStore(private val baseDir: File) {
                             reunions = it.optInt("reunions", 0).coerceAtLeast(0),
                             attachments = attachments,
                             blocks = blocks,
+                            coverSeed = it.optInt("coverSeed", 0),
                         )
                     }.getOrNull()
                 }
@@ -683,6 +706,7 @@ class MemoStore(private val baseDir: File) {
                 quarantined = quarantined,
                 reunionDismissed = if (root.isNull("reunionDismissed")) null
                 else root.optString("reunionDismissed").ifBlank { null },
+                coverEnabled = root.optBoolean("coverEnabled", true),
             )
         } catch (_: Exception) {
             null
@@ -707,6 +731,8 @@ class MemoStore(private val baseDir: File) {
                 quarantinedRaw = ok.quarantined
                 reunionDismissedKey = ok.reunionDismissed
                 _reunionDismissed.value = ok.reunionDismissed
+                coverEnabledFlag = ok.coverEnabled
+                _coverEnabled.value = ok.coverEnabled
                 _data.value = ok.data
                 if (ok.skipped > 0) {
                     // S-10：黙って消えたことにせず、起動直後に知らせる（データ自体は隔離保持される）
@@ -732,6 +758,8 @@ class MemoStore(private val baseDir: File) {
                 quarantinedRaw = ok.quarantined
                 reunionDismissedKey = ok.reunionDismissed
                 _reunionDismissed.value = ok.reunionDismissed
+                coverEnabledFlag = ok.coverEnabled
+                _coverEnabled.value = ok.coverEnabled
                 _data.value = ok.data
                 if (ok.skipped > 0) {
                     postNotice("一部のメモを読み込めませんでした（${ok.skipped}件）。データは残してあります")

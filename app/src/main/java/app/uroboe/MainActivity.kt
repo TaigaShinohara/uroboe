@@ -311,6 +311,7 @@ fun UroboeApp(store: MemoStore) {
     val haptic = LocalHapticFeedback.current
     val prefs = remember { context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE) }
     val data by store.data.collectAsState()
+    val coverEnabled by store.coverEnabled.collectAsState()
     val notice by store.notice.collectAsState()
     val lastSaveFailed by store.lastSaveFailed.collectAsState()
     var now by remember { mutableStateOf(store.effectiveNow()) }
@@ -441,6 +442,8 @@ fun UroboeApp(store: MemoStore) {
                     }
                     now = store.effectiveNow()
                 },
+                coverEnabled = coverEnabled,
+                onRerollCover = { id -> store.rerollCover(id) },
             )
             // key=2 は詳細、key=3 はホーム。詳細が無い間はどちらもホームを表示する
             // （v0.6.0 の不具合：key=3 の受け皿が無く、起動直後のホームが真っ白になった）
@@ -480,6 +483,8 @@ fun UroboeApp(store: MemoStore) {
                 }
                 now = store.effectiveNow()
             },
+            coverEnabled = coverEnabled,
+            onRerollCover = { store.rerollCover(detailMemo.id) },
             onWillDo = {
                 val snapshot = detailMemo
                 store.setWillDo(detailMemo.id)
@@ -590,6 +595,8 @@ fun UroboeApp(store: MemoStore) {
                     },
                     onWipe = { confirmWipe = true },
                     onAbout = { showAbout = true },
+                    coverEnabled = coverEnabled,
+                    onToggleCover = { store.setCoverEnabled(!coverEnabled) },
                     onExport = {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -717,9 +724,9 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.10.0\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.10.1\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
-                        "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真の無いメモには、題名から自動で決まる色と模様の表紙が付きます。\n\n" +
+                        "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。\n\n" +
                         "アプリを削除（アンインストール）すると、メモもすべて消えます。大事なメモは、画面いちばん下の「その他」→「データを書き出す」から控えを取っておけます。"
                 )
@@ -1010,6 +1017,7 @@ private fun ReunionCard(
     onRestart: () -> Unit,
     onDismiss: () -> Unit,
     attachmentFile: (Attachment) -> File? = { null },
+    coverEnabled: Boolean = true,
 ) {
     val memo = reunion.memo
     MemoCardShell(
@@ -1055,7 +1063,7 @@ private fun ReunionCard(
             color = Palette.InkSoft,
         )
         // v0.9.0：再会カードでも添付とブロック要約を見せる
-        HomeAttachmentPreview(memo, attachmentFile)
+        HomeAttachmentPreview(memo, attachmentFile, coverEnabled)
         BlockSummaryChips(memo)
         Spacer(Modifier.height(8.dp))
         // v0.8.0（M3 Expressive 試行①）：2つの操作をつながったボタングループにする
@@ -1140,6 +1148,9 @@ fun SingleScreen(
     onWipe: () -> Unit,
     onAbout: () -> Unit,
     onExport: () -> Unit,
+    // v0.10.1：自動カバーの全体オン/オフ
+    coverEnabled: Boolean = true,
+    onToggleCover: () -> Unit = {},
 ) {
     val activeMemos = remember(data.memos, now) { MemoLogic.sortActiveByForgettingCurve(data.memos, now) }
     // v0.7.3：再会カードに出ているメモはグリッド側に二重表示しない（その日の顔はカード側が担う）
@@ -1216,6 +1227,7 @@ fun SingleScreen(
                         onRestart = { onReunionRestart(reunion.memo) },
                         onDismiss = { onReunionDismiss(reunion.memo) },
                         attachmentFile = attachmentFile,
+                        coverEnabled = coverEnabled,
                     )
                 }
             }
@@ -1307,7 +1319,7 @@ fun SingleScreen(
                                 )
                             }
                             // v0.9.0：添付プレビューとブロック要約
-                            HomeAttachmentPreview(memo, attachmentFile)
+                            HomeAttachmentPreview(memo, attachmentFile, coverEnabled)
                             BlockSummaryChips(memo)
                     }
                 }
@@ -1376,7 +1388,7 @@ fun SingleScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             // v0.9.0：添付プレビューとブロック要約
-                            HomeAttachmentPreview(memo, attachmentFile)
+                            HomeAttachmentPreview(memo, attachmentFile, coverEnabled)
                             BlockSummaryChips(memo)
                     }
                 }
@@ -1397,6 +1409,10 @@ fun SingleScreen(
                     expanded = menuOpen,
                     onDismissRequest = { menuOpen = false },
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(if (coverEnabled) "自動カバー：オン（タップでオフ）" else "自動カバー：オフ（タップでオン）") },
+                        onClick = { menuOpen = false; onToggleCover() },
+                    )
                     DropdownMenuItem(
                         text = { Text("このアプリについて") },
                         onClick = { menuOpen = false; onAbout() },
@@ -1478,6 +1494,9 @@ fun WriteScreen(
     onBlocksChange: (Long, List<MemoBlock>) -> Unit = { _, _ -> },
     onNewBlockId: () -> String = { "b0" },
     onImportPlayerMedia: (Long, String, List<Uri>) -> Unit = { _, _, _ -> },
+    // v0.10.1：自動カバーの設定
+    coverEnabled: Boolean = true,
+    onRerollCover: (Long) -> Unit = {},
 ) {
     var body by rememberSaveable { mutableStateOf("") }
     // v0.5.1：自動保存。最初の入力でメモを作り、以後はその場で更新する。
@@ -1578,6 +1597,11 @@ fun WriteScreen(
                         fileFor = attachmentFile,
                         onOpen = onOpenAttachment,
                         onRemove = { att -> onRemoveAttachment(memo.id, att) },
+                    )
+                    CoverSettingSection(
+                        memo = memo,
+                        coverEnabled = coverEnabled,
+                        onReroll = { onRerollCover(memo.id) },
                     )
                     BlocksSection(
                         memo = memo,
@@ -1770,6 +1794,9 @@ fun EditScreen(
     onBlocksChange: (List<MemoBlock>) -> Unit = {},
     onNewBlockId: () -> String = { "b0" },
     onImportPlayerMedia: (String, List<Uri>) -> Unit = { _, _ -> },
+    // v0.10.1：自動カバーの設定
+    coverEnabled: Boolean = true,
+    onRerollCover: (Long) -> Unit = {},
 ) {
     // v0.8.1：キーボードが出ている間は操作ボタンを隠し、本文の表示領域を全部使う
     // （本人の指摘「編集時にボタンがじゃま」「キーボードで下の方が見れない」への対応）
@@ -1988,6 +2015,11 @@ fun EditScreen(
                     fileFor = attachmentFile,
                     onOpen = onOpenAttachment,
                     onRemove = onRemoveAttachment,
+                )
+                CoverSettingSection(
+                    memo = memo,
+                    coverEnabled = coverEnabled,
+                    onReroll = { onRerollCover(memo.id) },
                 )
                 Row(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
