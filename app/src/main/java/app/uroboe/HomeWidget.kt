@@ -1,0 +1,52 @@
+package app.uroboe
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+
+/**
+ * ホーム画面に、いま上にあるメモの題名だけを置く。
+ * 件数や「遅れ」は出さない。通信もしない。タップするとアプリが開く。
+ */
+class HomeWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val views = remoteViews(context)
+        ids.forEach { id -> manager.updateAppWidget(id, views) }
+    }
+
+    companion object {
+        fun refresh(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = android.content.ComponentName(context, HomeWidget::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isEmpty()) return
+            val views = remoteViews(context)
+            manager.updateAppWidget(ids, views)
+        }
+
+        private fun remoteViews(context: Context): RemoteViews {
+            val title = runCatching { headline(context) }.getOrDefault("うろぼえ")
+            val views = RemoteViews(context.packageName, R.layout.widget_home)
+            views.setTextViewText(R.id.widget_title, title)
+            val open = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, open)
+            return views
+        }
+
+        private fun headline(context: Context): String {
+            val store = MemoStoreHolder.get(context)
+            val now = store.effectiveNow()
+            val top = MemoLogic.sortActiveByForgettingCurve(store.data.value.memos, now).firstOrNull()
+            val text = top?.body?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            return text.ifBlank { if (top == null) "メモは、ここに静かにおいておけます" else "（題名のないメモ）" }
+        }
+    }
+}

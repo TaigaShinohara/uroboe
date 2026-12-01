@@ -628,6 +628,130 @@ class MemoStoreTest {
     }
 
     @Test
+    fun restartClearsWillDoSoTheCurveActuallyRestarts() {
+        val store = MemoStore(tmpDir.newFolder("restart_pin"))
+        val t0 = 1_700_000_000_000L
+        val memo = store.addMemo("固定した再会", now = t0)
+        store.setWillDo(memo.id, now = t0 + 1_000L)
+        store.restartCurve(memo.id, now = t0 + 3 * 3_600_000L)
+        val restarted = store.data.value.memos.single()
+        assertNull(restarted.willDoAt)
+        assertEquals(0, restarted.reviewStage)
+        assertTrue(MemoLogic.isFresh(restarted, t0 + 3 * 3_600_000L))
+    }
+
+    @Test
+    fun removingAttachmentCanBeUndoneWithoutLosingTheFile() {
+        val dir = tmpDir.newFolder("attach_undo")
+        val store = MemoStore(dir)
+        val memo = store.addMemo("写真")
+        val att = requireNotNull(store.importAttachment(memo.id, byteArrayOf(4, 5).inputStream(), "写真.jpg", "image/jpeg"))
+        store.updateBlocks(memo.id, listOf(MemoBlock("player", BlockType.PLAYER, attachmentId = att.id)))
+        store.flushPendingSave()
+        assertTrue(store.removeAttachment(memo.id, att.id))
+        assertTrue(store.data.value.memos.single().attachments.isEmpty())
+        assertTrue(store.attachmentFile(att).isFile)
+        assertTrue(store.undoLatestNotice())
+        val restored = store.data.value.memos.single()
+        assertEquals(att.id, restored.attachments.single().id)
+        assertEquals(att.id, restored.blocks.single().attachmentId)
+        assertTrue(MemoStore(dir).attachmentFile(restored.attachments.single()).isFile)
+    }
+
+    @Test
+    fun replacingPlayerMediaDoesNotKeepThePreviousFileInTheNote() {
+        val store = MemoStore(tmpDir.newFolder("player_replace"))
+        val memo = store.addMemo("再生", blocks = listOf(MemoBlock("player", BlockType.PLAYER)))
+        val first = requireNotNull(store.importAttachment(
+            memo.id, byteArrayOf(1).inputStream(), "one.mp3", "audio/mpeg", playerBlockId = "player",
+        ))
+        val second = requireNotNull(store.importAttachment(
+            memo.id, byteArrayOf(2).inputStream(), "two.mp3", "audio/mpeg", playerBlockId = "player",
+        ))
+        val updated = store.data.value.memos.single()
+        assertEquals(listOf(second.id), updated.attachments.map { it.id })
+        assertEquals(second.id, updated.blocks.single().attachmentId)
+        assertTrue(store.attachmentFile(first).isFile)
+        assertTrue(store.attachmentFile(second).readBytes().contentEquals(byteArrayOf(2)))
+    }
+
+    @Test
+    fun previousBackupFailureDoesNotReportSuccessOrReplacePrimary() {
+        val dir = tmpDir.newFolder("prev_fail")
+        val store = MemoStore(dir)
+        store.addMemo("first")
+        assertTrue(File(dir, "memos.json.prev").mkdir())
+        store.addMemo("second")
+        assertTrue(store.lastSaveFailed.value)
+        assertEquals(listOf("first"), MemoStore(dir).data.value.memos.map { it.body })
+    }
+
+    @Test
+    fun duplicateIdsAreKeptInTheFileInsteadOfBeingDropped() {
+        val dir = tmpDir.newFolder("dup_id")
+        val raw = """
+            {"schemaVersion":2,"maxSeen":10,"memos":[
+              {"id":7,"body":"残す","createdAt":10,"updatedAt":10,"lowPriority":false},
+              {"id":7,"body":"重複して残す","createdAt":11,"updatedAt":11,"lowPriority":false}
+            ]}
+        """.trimIndent()
+        File(dir, "memos.json").writeText(raw)
+        val store = MemoStore(dir)
+        assertEquals("残す", store.data.value.memos.single().body)
+        assertTrue(store.notice.value?.text?.contains("1件") == true)
+        store.setCoverEnabled(store.coverEnabled.value)
+        val text = File(dir, "memos.json").readText()
+        assertTrue(text.contains("重複して残す"))
+        assertEquals("残す", MemoStore(dir).data.value.memos.single().body)
+    }
+
+    @Test
+    fun restoringABackupClampsTimestampsThatAreHoursInTheFuture() {
+        val sourceDir = tmpDir.newFolder("future_src")
+        val source = MemoStore(sourceDir)
+        val future = System.currentTimeMillis() + 5 * 3_600_000L
+        source.addMemo("未来のメモ", now = future)
+        val zip = java.io.ByteArrayOutputStream().use {
+            source.writeBackup(it)
+            it.toByteArray()
+        }
+        val target = MemoStore(tmpDir.newFolder("future_dst"))
+        assertEquals(1, target.restoreBackup(zip.inputStream()))
+        val restored = target.data.value.memos.single()
+        val now = target.effectiveNow()
+        assertTrue(restored.createdAt <= now)
+        assertTrue(restored.lastReviewedAt <= now)
+        assertTrue(MemoLogic.forgettingRatio(restored, now) < 1.0)
+    }
+
+    @Test
+    fun completingMoreNotesThanTheUndoCapTellsYouTheOldestIsGone() {
+        val store = MemoStore(tmpDir.newFolder("undo_cap"))
+        val ids = (1..11).map { store.addMemo("memo$it").id }
+        ids.forEach { id ->
+            assertTrue(store.completeMemo(id, "「やった」で片づけました"))
+        }
+        assertTrue(store.notice.value?.text?.contains("もう戻せません") == true)
+        repeat(9) { assertTrue(store.undoLatestNotice()) }
+        assertTrue(store.undoLatestNotice())
+        val bodies = store.data.value.memos.map { it.body }.toSet()
+        assertFalse(bodies.contains("memo1"))
+        assertTrue(bodies.contains("memo2"))
+        assertTrue(bodies.contains("memo11"))
+    }
+
+    @Test
+    fun newMemosRememberTheCalendarDateTheyWereWritten() {
+        val dir = tmpDir.newFolder("local_date")
+        val store = MemoStore(dir)
+        val memo = store.addMemo("日付")
+        val today = java.time.Instant.ofEpochMilli(memo.createdAt)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+        assertEquals(today, memo.createdLocalDate)
+        assertEquals(today, MemoStore(dir).data.value.memos.single().createdLocalDate)
+    }
+
+    @Test
     fun attachmentOnlyMemoTitleFallsBackToFileName() {
         val memo = Memo(
             id = 1L, body = "", createdAt = 1L,

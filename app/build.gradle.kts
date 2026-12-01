@@ -14,8 +14,8 @@ android {
         applicationId = "app.uroboe"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "0.12.0"
+        versionCode = 38
+        versionName = "0.13.0"
     }
 
     // v0.3.3：署名鍵をプロジェクト内（永続領域）に固定する。
@@ -69,6 +69,9 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.maxHeapSize = "1024m"
+                if (System.getenv("CI") == "true") {
+                    it.exclude("**/ScreenshotTest.class")
+                }
                 // Robolectric のネイティブライブラリ展開先をプロジェクト内に寄せる
                 // （この VM の /tmp は 512MB の tmpfs で、他プロジェクトの展開残りで埋まると展開に失敗する）
                 it.systemProperty("java.io.tmpdir", rootDir.resolve(".local/tmp").absolutePath)

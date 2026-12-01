@@ -218,6 +218,101 @@ class MemoLogicTest {
     }
 
     @Test
+    fun moveToActiveClearsWillDoPin() {
+        val pinned = memo(createdAt = t0, reviewStage = 4, enteredActiveAt = 0L).copy(willDoAt = t0 + hour)
+        val restarted = MemoLogic.moveToActive(pinned, t0 + 2 * day)
+        assertNull(restarted.willDoAt)
+        assertEquals(0, restarted.reviewStage)
+        assertEquals(t0 + 2 * day, restarted.lastReviewedAt)
+        assertTrue(MemoLogic.isFresh(restarted, t0 + 2 * day))
+    }
+
+    @Test
+    fun clearWillDoKeepsTheForgettingClock() {
+        val pinned = memo(createdAt = t0, reviewStage = 2, lastReviewedAt = t0 + hour).copy(willDoAt = t0 + 2 * hour)
+        val cleared = MemoLogic.clearWillDo(pinned, t0 + 3 * hour)
+        assertNull(cleared.willDoAt)
+        assertEquals(2, cleared.reviewStage)
+        assertEquals(t0 + hour, cleared.lastReviewedAt)
+    }
+
+    @Test
+    fun highlightedDueIdsSkipPinnedMemos() {
+        val pinned = (1L..3L).map { id ->
+            memo(id = id, createdAt = t0 - 5 * hour, lastReviewedAt = t0 - 5 * hour).copy(willDoAt = t0 - id)
+        }
+        val forgotten = memo(id = 9L, createdAt = t0 - 5 * hour, lastReviewedAt = t0 - 5 * hour)
+        val sorted = MemoLogic.sortActiveByForgettingCurve(pinned + forgotten, t0)
+        val highlighted = MemoLogic.highlightedDueIds(sorted, t0)
+        assertFalse(highlighted.any { it in 1L..3L })
+        assertTrue(9L in highlighted)
+    }
+
+    @Test
+    fun reunionSkipsDismissedMemoAndKeepsTheNextOne() {
+        val today = LocalDate.of(2024, 6, 1)
+        val now = atNoon(today)
+        val yearMemo = memo(id = 1L, createdAt = atNoon(LocalDate.of(2023, 6, 1)))
+        val halfMemo = memo(id = 2L, createdAt = atNoon(LocalDate.of(2023, 12, 1)))
+        val best = MemoLogic.reunionOfToday(listOf(halfMemo, yearMemo), now, ZoneOffset.UTC)
+        assertEquals(1L, best?.memo?.id)
+        val key = MemoLogic.reunionDismissKey(yearMemo, now, ZoneOffset.UTC)
+        val next = MemoLogic.reunionOfToday(
+            listOf(halfMemo, yearMemo), now, ZoneOffset.UTC, dismissed = setOf(key),
+        )
+        assertEquals(2L, next?.memo?.id)
+        assertEquals(MemoLogic.ReunionKind.HALF_YEAR, next?.kind)
+    }
+
+    @Test
+    fun leapDayAnniversaryFallsOnFebruary28() {
+        val memo = memo(id = 3L, createdAt = atNoon(LocalDate.of(2024, 2, 29)))
+            .copy(createdLocalDate = "2024-02-29")
+        val feb28 = MemoLogic.reunionOfToday(
+            listOf(memo), atNoon(LocalDate.of(2025, 2, 28)), ZoneOffset.UTC,
+        )
+        val mar1 = MemoLogic.reunionOfToday(
+            listOf(memo), atNoon(LocalDate.of(2025, 3, 1)), ZoneOffset.UTC,
+        )
+        assertEquals(MemoLogic.ReunionKind.YEAR, feb28?.kind)
+        assertNull(mar1)
+    }
+
+    @Test
+    fun storedLocalDateDoesNotMoveWhenZoneChanges() {
+        val memo = memo(id = 4L, createdAt = atNoon(LocalDate.of(2024, 8, 5)))
+            .copy(createdLocalDate = "2024-08-06")
+        val tokyoMorning = java.time.ZonedDateTime.of(
+            2025, 8, 6, 0, 30, 0, 0, java.time.ZoneId.of("Asia/Tokyo"),
+        ).toInstant().toEpochMilli()
+        val reunion = MemoLogic.reunionOfToday(
+            listOf(memo), tokyoMorning, java.time.ZoneId.of("Asia/Tokyo"),
+        )
+        assertEquals(MemoLogic.ReunionKind.YEAR, reunion?.kind)
+        // 同じ瞬間でも UTC ではまだ 8月5日。書いた日（8月6日）は動かさない。
+        assertNull(MemoLogic.reunionOfToday(listOf(memo), tokyoMorning, ZoneOffset.UTC))
+        val utcAnniversary = atNoon(LocalDate.of(2025, 8, 6))
+        assertEquals(
+            MemoLogic.ReunionKind.YEAR,
+            MemoLogic.reunionOfToday(listOf(memo), utcAnniversary, ZoneOffset.UTC)?.kind,
+        )
+    }
+
+    @Test
+    fun deferResultLabelUsesTheSameClockForHomeAndDetail() {
+        val waiting = memo(createdAt = t0, reviewStage = 0, lastReviewedAt = t0)
+        val beforeDue = MemoLogic.deferResultLabel(waiting, t0 + 30 * min)
+        assertEquals("「まだやらない」にしました（次は約1時間後に浮上）", beforeDue)
+        val due = MemoLogic.deferResultLabel(waiting, t0 + 2 * hour)
+        assertEquals("「まだやらない」にしました（次は約1日後に浮上）", due)
+        val pinned = waiting.copy(willDoAt = t0 + min)
+        assertEquals(
+            "「まだやらない」にしました（固定を外して後まわし）",
+            MemoLogic.deferResultLabel(pinned, t0 + 2 * hour),
+        )
+    }
+
+    @Test
     fun elapsedLabelFormatsGradually() {
         assertEquals("たった今", MemoLogic.elapsedLabel(t0, t0 + 30_000L))
         assertEquals("12分前", MemoLogic.elapsedLabel(t0, t0 + 12 * min))

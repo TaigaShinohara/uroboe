@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,13 +51,17 @@ fun sizeLabel(bytes: Long): String = when {
     else -> String.format("%.1fMB", bytes / (1024.0 * 1024.0))
 }
 
+/** 画像の読み込み結果。読み込み中は failed=false かつ bitmap=null。失敗したら動画へ落とす。 */
+data class DecodedImage(val bitmap: Bitmap?, val failed: Boolean)
+
 /** v0.9.0：画像ファイルを縮小デコードする（ホームのサムネイル・編集画面のプレビュー用）。 */
 @Composable
-fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
+fun rememberBitmap(file: File?, maxDimPx: Int = 600): DecodedImage {
     val path = file?.absolutePath
     var bitmap by remember(path, maxDimPx) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(path, maxDimPx) { mutableStateOf(false) }
     LaunchedEffect(path, maxDimPx) {
-        bitmap = if (path == null) null else withContext(Dispatchers.IO) {
+        val decoded = if (path == null) null else withContext(Dispatchers.IO) {
             runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(path, bounds)
@@ -65,11 +70,16 @@ fun rememberBitmap(file: File?, maxDimPx: Int = 600): Bitmap? {
                 while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) {
                     sample *= 2
                 }
-                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                })
             }.getOrNull()
         }
+        bitmap = decoded
+        failed = path != null && decoded == null
     }
-    return bitmap
+    return DecodedImage(bitmap, failed)
 }
 
 /** v0.10.1：動画ファイルの1場面を取り出す（サムネイル用）。 */
@@ -88,15 +98,22 @@ fun rememberVideoFrame(file: File?): Bitmap? {
                     if (width <= 0 || height <= 0) return@runCatching null
                     val scale = minOf(1.0, 600.0 / maxOf(width, height))
                     val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                    if (Build.VERSION.SDK_INT >= 27) {
+                    val frame = if (Build.VERSION.SDK_INT >= 27) {
                         val w = (width * scale).toInt().coerceAtLeast(1)
                         val h = (height * scale).toInt().coerceAtLeast(1)
                         retriever.getScaledFrameAtTime(1_000_000L, option, w, h)
                             ?: retriever.getScaledFrameAtTime(0L, option, w, h)
-                    } else if (scale == 1.0) {
-                        retriever.getFrameAtTime(0L, option)
                     } else {
-                        null
+                        retriever.getFrameAtTime(1_000_000L, option) ?: retriever.getFrameAtTime(0L, option)
+                    }
+                    if (frame == null || scale == 1.0 || Build.VERSION.SDK_INT >= 27) {
+                        frame
+                    } else {
+                        val w = (width * scale).toInt().coerceAtLeast(1)
+                        val h = (height * scale).toInt().coerceAtLeast(1)
+                        val scaled = Bitmap.createScaledBitmap(frame, w, h, true)
+                        if (scaled != frame) frame.recycle()
+                        scaled
                     }
                 } finally {
                     retriever.release()
@@ -123,8 +140,10 @@ fun HomeAttachmentPreview(
 ) {
     val firstImage = memo.attachments.firstOrNull { it.isImage }
     val firstVideo = memo.attachments.firstOrNull { it.isVideo }
-    val imageBitmap = firstImage?.let { rememberBitmap(fileFor(it)) }
-    val videoBitmap = if (imageBitmap == null) {
+    val decodedImage = firstImage?.let { rememberBitmap(fileFor(it)) }
+    val imageBitmap = decodedImage?.bitmap
+    val imageFailed = decodedImage?.failed == true
+    val videoBitmap = if (firstImage == null || imageFailed) {
         firstVideo?.let { rememberVideoFrame(fileFor(it)) }
     } else {
         null
@@ -219,6 +238,7 @@ fun AttachmentEditorList(
     onRemove: (Attachment) -> Unit,
 ) {
     if (memo.attachments.isEmpty()) return
+    var pendingRemoval by remember { mutableStateOf<Attachment?>(null) }
     Column {
         for (att in memo.attachments) {
             Row(
@@ -232,7 +252,7 @@ fun AttachmentEditorList(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (att.isImage) {
-                    val bitmap = rememberBitmap(fileFor(att), maxDimPx = 200)
+                    val bitmap = rememberBitmap(fileFor(att), maxDimPx = 200).bitmap
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
@@ -257,11 +277,27 @@ fun AttachmentEditorList(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(onClick = { onRemove(att) }) {
+                TextButton(onClick = { pendingRemoval = att }) {
                     Text("外す", color = Palette.Orange)
                 }
             }
         }
+    }
+    pendingRemoval?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            title = { Text("この添付を外しますか？") },
+            text = { Text("一覧から外します。ファイルはすぐには消さず、直後なら元に戻せます。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRemoval = null
+                    onRemove(target)
+                }) { Text("外す", color = Palette.Orange) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoval = null }) { Text("やめる") }
+            },
+        )
     }
 }
 
@@ -286,11 +322,13 @@ internal fun importUris(
     uris: List<Uri>,
     draftBody: String = "",
     playerBlockId: String? = null,
+    isCancelled: () -> Boolean = { false },
 ): AttachmentImport {
     var destination = memoId
     var count = 0
     val resolver = context.contentResolver
     for (uri in uris) {
+        if (isCancelled()) break
         val imported = runCatching {
             val cursor = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             val displayName = try {

@@ -1,6 +1,7 @@
 package app.uroboe
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /** v0.9.0：メモへの添付ファイル。実体は端末内の attachments フォルダにコピーして保持する。 */
@@ -104,6 +105,11 @@ data class Memo(
     val blocks: List<MemoBlock> = emptyList(),
     /** v0.10.1：自動カバーのデザインずらし（［別のデザインにする］で +1 される）。 */
     val coverSeed: Int = 0,
+    /**
+     * 書いた日の暦（yyyy-MM-dd）。端末のタイムゾーンが変わっても節目の日がずれないように、
+     * 作成時のローカル日付を残す。古いメモには無く、そのときは作成時刻を今のタイムゾーンで読む。
+     */
+    val createdLocalDate: String? = null,
 ) {
     val isQuiz: Boolean get() = !question.isNullOrBlank() || !answer.isNullOrBlank()
     /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */
@@ -252,7 +258,7 @@ object MemoLogic {
     fun highlightedDueIds(sortedActiveMemos: List<Memo>, now: Long): Set<Long> =
         sortedActiveMemos
             .asSequence()
-            .filter { isDueForReview(it, now) }
+            .filter { it.willDoAt == null && isDueForReview(it, now) }
             .take(MAX_DUE_HIGHLIGHTS)
             .map { it.id }
             .toSet()
@@ -337,7 +343,27 @@ object MemoLogic {
             updatedAt = now,
         )
 
-    /** 下段から「そろそろやろう（上段）」へ戻す。最上部に現れるようステージと計測起点を初期化する。 */
+    /** 「そろそろやる」の固定だけを外す。忘却曲線の段階と起点は動かさない。 */
+    fun clearWillDo(memo: Memo, now: Long): Memo = memo.copy(willDoAt = null, updatedAt = now)
+
+    /** 長押しと詳細で同じ文面にする。「まだやらない」の結果。渡した時刻だけで次の間隔を決める。 */
+    fun deferResultLabel(memo: Memo, now: Long): String {
+        if (memo.willDoAt != null) return "「まだやらない」にしました（固定を外して後まわし）"
+        val nextStage = if (forgettingRatio(memo, now) >= 1.0) {
+            (memo.reviewStage + 1).coerceAtMost(FORGETTING_INTERVALS_MS.lastIndex)
+        } else {
+            memo.reviewStage
+        }
+        return "「まだやらない」にしました（次は約${intervalShortLabel(FORGETTING_INTERVALS_MS[nextStage])}後に浮上）"
+    }
+
+    fun intervalShortLabel(ms: Long): String = when {
+        ms < HOUR_MS -> "${(ms / MINUTE_MS).coerceAtLeast(1)}分"
+        ms < DAY_MS -> "${ms / HOUR_MS}時間"
+        else -> "${ms / DAY_MS}日"
+    }
+
+    /** 下段から「そろそろやろう（上段）」へ戻す。固定は外し、ステージと計測起点を初期化する。 */
     fun moveToActive(memo: Memo, now: Long): Memo =
         memo.copy(
             lowPriority = false,
@@ -345,6 +371,7 @@ object MemoLogic {
             reviewStage = 0,
             lastReviewedAt = now,
             enteredActiveAt = now,
+            willDoAt = null,
             updatedAt = now,
         )
 
@@ -378,12 +405,18 @@ object MemoLogic {
      * - 節目が重なったら強い節目を優先し、同種なら古いメモを優先する。
      * - 節目は「その日だけ」当たる。翌日には自然に消え、残って責めることはしない（共通思想③④）。
      */
-    fun reunionOfToday(memos: List<Memo>, now: Long, zone: ZoneId = ZoneId.systemDefault()): Reunion? {
+    fun reunionOfToday(
+        memos: List<Memo>,
+        now: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        dismissed: Set<String> = emptySet(),
+    ): Reunion? {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         var best: Reunion? = null
         for (memo in memos) {
             if (memo.lowPriority) continue
-            val created = Instant.ofEpochMilli(memo.createdAt).atZone(zone).toLocalDate()
+            if (reunionDismissKey(memo, now, zone) in dismissed) continue
+            val created = writtenLocalDate(memo, zone)
             val years = today.year - created.year
             val candidate = when {
                 years >= 1 && created.plusYears(years.toLong()) == today ->
@@ -414,6 +447,15 @@ object MemoLogic {
         if (rankC != rankK) return rankC > rankK
         if (candidate.years != current.years) return candidate.years > current.years
         return candidate.memo.createdAt < current.memo.createdAt
+    }
+
+    /** 書いた日。保存してある暦があればそれを使い、無ければ作成時刻を今のタイムゾーンで読む。 */
+    fun writtenLocalDate(memo: Memo, zone: ZoneId): LocalDate {
+        val stored = memo.createdLocalDate
+        if (!stored.isNullOrBlank()) {
+            runCatching { LocalDate.parse(stored) }.getOrNull()?.let { return it }
+        }
+        return Instant.ofEpochMilli(memo.createdAt).atZone(zone).toLocalDate()
     }
 
     /** 「とじる」の記録キー（メモID＋日付）。日付が変わればキーが変わり、過去の閉じ方は残らない。 */
