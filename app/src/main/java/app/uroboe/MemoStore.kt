@@ -1,6 +1,7 @@
 package app.uroboe
 
 import android.content.Context
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -10,6 +11,8 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -29,6 +32,8 @@ data class UndoNotice(
     val undoLabel: String? = null,
     val snapshot: Memo? = null,
     val restoresCompletedMemo: Boolean = false,
+    /** 添付を外した操作。本文や忘却曲線は戻さず、外した添付だけ戻す。 */
+    val restoresAttachments: Boolean = false,
 )
 
 /** Application スコープで MemoStore を共有し、画面回転時の再生成・不要I/Oを防ぐ。 */
@@ -47,8 +52,8 @@ object MemoStoreHolder {
  * 自動消滅は廃止し、メモは明示的に削除・完了されるまで永続化する。
  * 旧バージョン（v0.3.x）の memos.json からの自動移行に対応する。
  */
-class MemoStore(private val baseDir: File) {
-    constructor(context: Context) : this(context.filesDir)
+class MemoStore(private val baseDir: File, private val appContext: Context? = null) {
+    constructor(context: Context) : this(context.filesDir, context.applicationContext)
 
     private val file = File(baseDir, "memos.json")
     private val prevFile = File(baseDir, "memos.json.prev")
@@ -72,11 +77,15 @@ class MemoStore(private val baseDir: File) {
     private val _lastSaveFailed = MutableStateFlow(false)
     val lastSaveFailed: StateFlow<Boolean> = _lastSaveFailed
 
-    /** v0.7.3：再会カードを「今日だけ閉じた」記録（MemoLogic.reunionDismissKey の文字列）。 */
+    /** v0.7.3：再会カードを「今日だけ閉じた」記録。古い版が読めるよう、最後に閉じたキーも残す。 */
     private var reunionDismissedKey: String? = null
+    private var storedDismissedKeys: Set<String> = emptySet()
 
     private val _reunionDismissed = MutableStateFlow<String?>(null)
     val reunionDismissed: StateFlow<String?> = _reunionDismissed
+
+    private val _dismissedKeys = MutableStateFlow<Set<String>>(emptySet())
+    val dismissedKeys: StateFlow<Set<String>> = _dismissedKeys
 
     /** v0.10.1：自動カバーの全体オン/オフ（root に永続化）。 */
     private var coverEnabledFlag: Boolean = true
@@ -88,13 +97,13 @@ class MemoStore(private val baseDir: File) {
     fun setCoverEnabled(enabled: Boolean) {
         coverEnabledFlag = enabled
         _coverEnabled.value = enabled
-        save()
+        persist(allowAsync = true)
     }
 
     /** v0.10.1：メモのカバーを次のデザインへずらす。 */
     @Synchronized
     fun rerollCover(id: Long, now: Long = effectiveNow()) {
-        update({ it.copy(coverSeed = it.coverSeed + 1, updatedAt = now) }, id)
+        update({ it.copy(coverSeed = it.coverSeed + 1, updatedAt = now) }, id, allowAsync = true)
     }
 
     private var maxSeen: Long = 0L
@@ -158,7 +167,9 @@ class MemoStore(private val baseDir: File) {
         playerBlockId: String? = null,
     ): Attachment? {
         val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return null
-        if (memo.attachments.size >= MemoLogic.MAX_ATTACHMENTS) return null
+        val replacingPlayer = playerBlockId != null &&
+            memo.blocks.any { it.id == playerBlockId && !it.attachmentId.isNullOrBlank() }
+        if (memo.attachments.size >= MemoLogic.MAX_ATTACHMENTS && !replacingPlayer) return null
         return importAttachmentInto(memo, input, fileName, mimeType, now, playerBlockId = playerBlockId)?.second
     }
 
@@ -210,14 +221,26 @@ class MemoStore(private val baseDir: File) {
                 } else {
                     current.memos.firstOrNull { it.id == memo.id } ?: return@synchronized null
                 }
-                if (destination.attachments.size >= MemoLogic.MAX_ATTACHMENTS) return@synchronized null
+                val previousPlayerId = playerBlockId?.let { blockId ->
+                    destination.blocks.firstOrNull { it.id == blockId }?.attachmentId
+                }
+                val droppingPrevious = previousPlayerId != null &&
+                    destination.blocks.none { it.id != playerBlockId && it.attachmentId == previousPlayerId }
+                if (destination.attachments.size >= MemoLogic.MAX_ATTACHMENTS && !droppingPrevious) {
+                    return@synchronized null
+                }
                 if (playerBlockId != null && (
                     (!attachment.isAudio && !attachment.isVideo) ||
                         destination.blocks.none { it.id == playerBlockId && it.type == BlockType.PLAYER }
                     )) return@synchronized null
                 if (!finishPendingDeletion() || !staging.renameTo(attachmentFile(attachment))) return@synchronized null
+                val kept = if (droppingPrevious) {
+                    destination.attachments.filterNot { it.id == previousPlayerId }
+                } else {
+                    destination.attachments
+                }
                 val updated = destination.copy(
-                    attachments = destination.attachments + attachment,
+                    attachments = kept + attachment,
                     blocks = if (playerBlockId == null) destination.blocks else destination.blocks.map {
                         if (it.id == playerBlockId) it.copy(attachmentId = id) else it
                     },
@@ -239,15 +262,18 @@ class MemoStore(private val baseDir: File) {
 
     /** 前世代のメモから参照されている間は、起動時の掃除でも実ファイルを残す。 */
     @Synchronized
-    fun removeAttachment(memoId: Long, attachmentId: String) {
-        val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return
-        if (memo.attachments.none { it.id == attachmentId }) return
+    fun removeAttachment(memoId: Long, attachmentId: String): Boolean {
+        val memo = _data.value.memos.firstOrNull { it.id == memoId } ?: return false
+        if (memo.attachments.none { it.id == attachmentId }) return false
         val edited = memo.copy(
             attachments = memo.attachments.filterNot { it.id == attachmentId },
             blocks = memo.blocks.map { if (it.attachmentId == attachmentId) it.copy(attachmentId = null) else it },
         )
         val next = StoreData(_data.value.memos.map { if (it.id == memoId) edited else it })
-        if (save(next)) _data.value = next
+        if (!save(next)) return false
+        _data.value = next
+        enqueueNotice("添付を外しました", "元に戻す", memo, restoresAttachments = true)
+        return true
     }
 
     /** v0.9.0：ブロック一式を差し替える（編集はキー入力が続くため保存は間引く）。 */
@@ -309,6 +335,7 @@ class MemoStore(private val baseDir: File) {
         undoLabel: String?,
         snapshot: Memo?,
         restoresCompletedMemo: Boolean = false,
+        restoresAttachments: Boolean = false,
     ) {
         noticeSeq++
         // v0.7.2（R2-1）：同じメモへの新しい操作が出たら、そのメモの古い通知は破棄する。
@@ -324,11 +351,25 @@ class MemoStore(private val baseDir: File) {
                 undoLabel = undoLabel,
                 snapshot = snapshot,
                 restoresCompletedMemo = restoresCompletedMemo,
+                restoresAttachments = restoresAttachments,
             )
         )
-        // 古いものから落とす（保持は直近 MAX_NOTICES 件まで）
+        // 古いものから落とす。片づけたメモの復元は、他の通知よりあとまで残す。
+        var droppedCompleted = false
         while (noticeStack.size > MAX_NOTICES) {
-            noticeStack.removeFirst()
+            val expendable = noticeStack.indexOfFirst { !it.restoresCompletedMemo }
+            if (expendable >= 0) {
+                noticeStack.removeAt(expendable)
+            } else {
+                noticeStack.removeFirst()
+                droppedCompleted = true
+            }
+        }
+        if (droppedCompleted && noticeStack.isNotEmpty()) {
+            val latest = noticeStack.removeLast()
+            val note = "（これより前に片づけたメモは、もう戻せません）"
+            val textWithNote = if (latest.text.contains(note)) latest.text else latest.text + note
+            noticeStack.addLast(latest.copy(text = textWithNote))
         }
         _notice.value = noticeStack.lastOrNull()
     }
@@ -348,7 +389,7 @@ class MemoStore(private val baseDir: File) {
         val current = noticeStack.lastOrNull() ?: return false
         if (expectedId != null && current.id != expectedId) return false
         val snap = current.snapshot ?: return false
-        if (!restoreSnapshot(snap, current.restoresCompletedMemo)) return false
+        if (!restoreSnapshot(snap, current.restoresCompletedMemo, current.restoresAttachments)) return false
         noticeStack.removeLast()
         _notice.value = noticeStack.lastOrNull()
         return true
@@ -384,16 +425,31 @@ class MemoStore(private val baseDir: File) {
             enteredActiveAt = now,
             reunions = 0,
             blocks = blocks,
+            createdLocalDate = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString(),
         )
     }
 
     @Synchronized
-    fun update(transform: (Memo) -> Memo, id: Long, deferredSave: Boolean = false) {
+    fun update(transform: (Memo) -> Memo, id: Long, deferredSave: Boolean = false, allowAsync: Boolean = false) {
         _data.value = _data.value.copy(
             memos = _data.value.memos.map { if (it.id == id) transform(it) else it }
         )
-        if (deferredSave) scheduleSave() else save()
+        persist(deferredSave, allowAsync)
     }
+
+    /** 状態の変更は、画面のスレッドを止めない。本文の入力は従来どおり400ミリ秒にまとめる。 */
+    private fun persist(deferredSave: Boolean = false, allowAsync: Boolean = false) {
+        when {
+            deferredSave -> scheduleSave(SAVE_DEBOUNCE_MS)
+            allowAsync && isMainThread() -> scheduleSave(0L)
+            else -> save()
+        }
+    }
+
+    private fun isMainThread(): Boolean = runCatching {
+        val looper = Looper.myLooper() ?: return false
+        looper === Looper.getMainLooper()
+    }.getOrDefault(false)
 
     @Synchronized
     fun editBody(id: Long, body: String, question: String?, answer: String?, now: Long = effectiveNow()) {
@@ -403,11 +459,11 @@ class MemoStore(private val baseDir: File) {
     }
 
     /** S-4：遅延保存を予約する（連続入力では最後の1回だけが実行される）。 */
-    private fun scheduleSave() {
+    private fun scheduleSave(delayMs: Long) {
         pendingSave?.cancel(false)
         pendingSave = saveExecutor.schedule(
             { synchronized(this) { save() } },
-            SAVE_DEBOUNCE_MS,
+            delayMs,
             TimeUnit.MILLISECONDS,
         )
     }
@@ -427,35 +483,45 @@ class MemoStore(private val baseDir: File) {
                 else MemoLogic.moveToActive(it, now)
             },
             id,
+            allowAsync = true,
         )
     }
 
     @Synchronized
     fun deferToNextStage(id: Long, now: Long = effectiveNow()) {
         advanceClockGuard(now)
-        update({ MemoLogic.deferToNextStage(it, now) }, id)
+        update({ MemoLogic.deferToNextStage(it, now) }, id, allowAsync = true)
     }
 
     /** v0.7.3：再会カードの「そろそろやろうに戻す」。忘却曲線の最初（ステージ0）から静かに再スタートする。 */
     @Synchronized
     fun restartCurve(id: Long, now: Long = effectiveNow()) {
         advanceClockGuard(now)
-        update({ MemoLogic.moveToActive(it, now) }, id)
+        update({ MemoLogic.moveToActive(it, now) }, id, allowAsync = true)
     }
 
-    /** v0.7.3：再会カードを今日だけ閉じる。記録は日付入りのキーなので、翌日には自然に意味を失う。 */
+    /** 「そろそろやる」の固定だけを外す。忘却曲線の段階はそのまま。 */
+    @Synchronized
+    fun clearWillDo(id: Long, now: Long = effectiveNow()) {
+        advanceClockGuard(now)
+        update({ MemoLogic.clearWillDo(it, now) }, id, allowAsync = true)
+    }
+
+    /** v0.7.3：再会カードを今日だけ閉じる。閉じたものがあっても、次の再会は残す。 */
     @Synchronized
     fun dismissReunion(key: String) {
+        storedDismissedKeys = storedDismissedKeys + key
         reunionDismissedKey = key
+        _dismissedKeys.value = storedDismissedKeys
         _reunionDismissed.value = key
-        save()
+        persist(allowAsync = true)
     }
 
     /** 「そろそろやる」と決める（v0.4.3）。 */
     @Synchronized
     fun setWillDo(id: Long, now: Long = effectiveNow()) {
         advanceClockGuard(now)
-        update({ MemoLogic.setWillDo(it, now) }, id)
+        update({ MemoLogic.setWillDo(it, now) }, id, allowAsync = true)
     }
 
     @Synchronized
@@ -491,11 +557,28 @@ class MemoStore(private val baseDir: File) {
      * メモが消えている場合（「やった」の取り消し）はスナップショットをそのまま戻す。
      */
     @Synchronized
-    fun restoreSnapshot(memo: Memo): Boolean = restoreSnapshot(memo, allowMissing = false)
+    fun restoreSnapshot(memo: Memo): Boolean = restoreSnapshot(memo, allowMissing = false, restoreAttachments = false)
 
-    private fun restoreSnapshot(memo: Memo, allowMissing: Boolean): Boolean {
+    private fun restoreSnapshot(memo: Memo, allowMissing: Boolean, restoreAttachments: Boolean = false): Boolean {
         val current = _data.value.memos.firstOrNull { it.id == memo.id }
-        val next = if (current != null) {
+        val next = if (current != null && restoreAttachments) {
+            val present = current.attachments.map { it.id }.toSet()
+            val bringBack = memo.attachments.filter { it.id !in present && attachmentFile(it).isFile }
+            val restoredIds = bringBack.map { it.id }.toSet()
+            val merged = current.copy(
+                attachments = current.attachments + bringBack,
+                blocks = current.blocks.map { block ->
+                    val previous = memo.blocks.firstOrNull { it.id == block.id }
+                    val previousId = previous?.attachmentId
+                    if (block.attachmentId == null && previousId != null && previousId in restoredIds) {
+                        block.copy(attachmentId = previousId)
+                    } else {
+                        block
+                    }
+                },
+            )
+            _data.value.memos.map { if (it.id == memo.id) merged else it }
+        } else if (current != null) {
             val merged = current.copy(
                 lowPriority = memo.lowPriority,
                 lowPriorityAt = memo.lowPriorityAt,
@@ -537,12 +620,12 @@ class MemoStore(private val baseDir: File) {
     }
 
     /** Merge a backup without replacing records already on this device. */
-    fun restoreBackup(input: InputStream): Int {
+    fun restoreBackup(input: InputStream, isCancelled: () -> Boolean = { false }): Int {
         val generation = wipeVersion
         val staging = Files.createTempDirectory(baseDir.toPath(), "uroboe-restore-").toFile()
         try {
             lateinit var restoredData: StoreData
-            val files = BackupArchive.read(input, staging) { metadata ->
+            val files = BackupArchive.read(input, staging, isCancelled) { metadata ->
                 val parsed = requireNotNull(parseJson(JSONObject(metadata)))
                 require(parsed.skipped == 0) { "The backup contains unreadable notes" }
                 restoredData = parsed.data
@@ -556,8 +639,9 @@ class MemoStore(private val baseDir: File) {
                 if (incoming.isEmpty()) return@synchronized 0
                 check(finishPendingDeletion()) { "The previous save could not be completed" }
                 val copied = mutableMapOf<String, String>()
+                val clock = effectiveNow()
                 val restored = incoming.map { memo ->
-                    memo.copy(attachments = memo.attachments.map { attachment ->
+                    val copiedMemo = memo.copy(attachments = memo.attachments.map { attachment ->
                         val name = copied.getOrPut(attachment.localName) {
                             val ext = attachment.localName.substringAfterLast('.', "")
                             val suffix = if (ext.isEmpty()) "" else ".${ext.take(10)}"
@@ -567,6 +651,7 @@ class MemoStore(private val baseDir: File) {
                         }
                         attachment.copy(localName = name)
                     })
+                    clampImportedTimestamps(copiedMemo, clock)
                 }
                 val next = StoreData(current.memos + restored)
                 check(save(next)) { "The restored backup could not be saved" }
@@ -583,6 +668,9 @@ class MemoStore(private val baseDir: File) {
         root.put("maxSeen", maxSeen)
         root.put("schemaVersion", 2)
         root.put("reunionDismissed", reunionDismissedKey.takeUnless { wipe } ?: JSONObject.NULL)
+        val dismissedKeys = JSONArray()
+        if (!wipe) storedDismissedKeys.forEach { dismissedKeys.put(it) }
+        root.put("reunionDismissedKeys", dismissedKeys)
         root.put("coverEnabled", coverEnabledFlag)
         val arr = JSONArray()
         for (m in snapshot.memos) {
@@ -619,6 +707,7 @@ class MemoStore(private val baseDir: File) {
             }
             o.put("blocks", blks)
             o.put("coverSeed", m.coverSeed)
+            if (m.createdLocalDate != null) o.put("createdLocalDate", m.createdLocalDate)
             arr.put(o)
         }
         // S-10：読み込めなかった要素は原文のまま書き戻し、保存のたびに消えていかないようにする
@@ -716,6 +805,7 @@ class MemoStore(private val baseDir: File) {
         val skipped: Int,
         val quarantined: List<String> = emptyList(),
         val reunionDismissed: String? = null,
+        val dismissedKeys: Set<String> = emptySet(),
         val coverEnabled: Boolean = true,
     )
 
@@ -818,24 +908,40 @@ class MemoStore(private val baseDir: File) {
                             attachments = attachments,
                             blocks = blocks,
                             coverSeed = it.optInt("coverSeed", 0),
+                            createdLocalDate = it.optString("createdLocalDate").ifBlank { null },
                         )
                     }.getOrNull()
                 }
                 if (parsed != null) {
-                    memos += parsed
+                    if (memos.any { it.id == parsed.id }) {
+                        skipped++
+                        o.toString().let { quarantined += it }
+                    } else {
+                        memos += parsed
+                    }
                 } else {
                     skipped++
                     // S-10：黙って捨てず、原文を隔離保持する（次回保存でも書き戻される）
                     runCatching { arr.get(i)?.toString() }.getOrNull()?.let { quarantined += it }
                 }
             }
+            val dismissed = LinkedHashSet<String>()
+            root.optJSONArray("reunionDismissedKeys")?.let { keys ->
+                for (index in 0 until keys.length()) {
+                    val key = keys.optString(index)
+                    if (key.isNotBlank()) dismissed += key
+                }
+            }
+            val latestDismissed = if (root.isNull("reunionDismissed")) null
+            else root.optString("reunionDismissed").ifBlank { null }
+            if (latestDismissed != null) dismissed += latestDismissed
             Parsed(
-                data = StoreData(memos = memos.distinctBy { it.id }),
+                data = StoreData(memos = memos),
                 maxSeen = root.optLong("maxSeen", 0L),
                 skipped = skipped,
                 quarantined = quarantined,
-                reunionDismissed = if (root.isNull("reunionDismissed")) null
-                else root.optString("reunionDismissed").ifBlank { null },
+                reunionDismissed = latestDismissed ?: dismissed.lastOrNull(),
+                dismissedKeys = dismissed,
                 coverEnabled = root.optBoolean("coverEnabled", true),
             )
         } catch (_: Exception) {
@@ -909,7 +1015,9 @@ class MemoStore(private val baseDir: File) {
         lastMemoId = parsed.data.memos.maxOfOrNull { it.id } ?: 0L
         quarantinedRaw = parsed.quarantined
         reunionDismissedKey = parsed.reunionDismissed
+        storedDismissedKeys = parsed.dismissedKeys
         _reunionDismissed.value = parsed.reunionDismissed
+        _dismissedKeys.value = parsed.dismissedKeys
         coverEnabledFlag = parsed.coverEnabled
         _coverEnabled.value = parsed.coverEnabled
         _data.value = parsed.data
@@ -931,7 +1039,9 @@ class MemoStore(private val baseDir: File) {
             wipeVersion++
             quarantinedRaw = emptyList()
             reunionDismissedKey = null
+            storedDismissedKeys = emptySet()
             _reunionDismissed.value = null
+            _dismissedKeys.value = emptySet()
             recoveryUncertain = false
         }
         _lastSaveFailed.value = !finishPendingDeletion()
@@ -969,16 +1079,34 @@ class MemoStore(private val baseDir: File) {
             val payload = buildJson(snapshot).toString().toByteArray(Charsets.UTF_8)
             writeSynced(tmpFile, payload)
             if (file.exists()) {
-                writeAtomically(prevFile, File(baseDir, "memos.json.prev.tmp"), file.readBytesSafely())
+                val previous = file.readBytesSafely()
+                if (!writeAtomically(prevFile, File(baseDir, "memos.json.prev.tmp"), previous)) {
+                    return@runCatching false
+                }
             }
             tmpFile.renameTo(file)
         }.getOrDefault(false)
         if (saved) {
             pendingSave?.cancel(false)
             pendingSave = null
+            appContext?.let { HomeWidget.refresh(it) }
         }
         _lastSaveFailed.value = !saved
         return saved
+    }
+
+    /** 端末の時計より2時間より先の時刻だけ、取り込み先の今に合わせる。少しのずれでは記念日を動かさない。 */
+    private fun clampImportedTimestamps(memo: Memo, now: Long): Memo {
+        fun clamp(value: Long): Long = if (value - now > CLOCK_REBASE_THRESHOLD_MS) now else value
+        return memo.copy(
+            createdAt = clamp(memo.createdAt),
+            updatedAt = clamp(memo.updatedAt),
+            lastReviewedAt = clamp(memo.lastReviewedAt),
+            enteredActiveAt = clamp(memo.enteredActiveAt),
+            willDoAt = memo.willDoAt?.let { clamp(it) },
+            lowPriorityAt = memo.lowPriorityAt?.let { clamp(it) },
+            attachments = memo.attachments.map { it.copy(addedAt = clamp(it.addedAt)) },
+        )
     }
 
     private fun File.readBytesSafely(): ByteArray? = runCatching { readBytes() }.getOrNull()

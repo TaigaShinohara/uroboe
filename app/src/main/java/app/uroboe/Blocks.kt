@@ -192,7 +192,10 @@ fun BlocksSection(
             }
         }
         BlockAddButton("＋ ブロックを追加") { type ->
-            onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+            if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+        }
+        if (blocks.size >= 40) {
+            Text("ブロックは40個までです。今あるものはそのまま残せます。", color = Palette.InkSoft, style = MaterialTheme.typography.bodySmall)
         }
     }
     val pending = blocks.firstOrNull { it.id == blockToDelete }
@@ -295,7 +298,9 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 }) { Text("×", color = Palette.InkSoft) }
             }
         }
-        TextButton(onClick = { onChange(block.copy(items = block.items + CheckItem(""))) }) {
+        TextButton(onClick = {
+            if (block.items.size < 200) onChange(block.copy(items = block.items + CheckItem("")))
+        }) {
             Text("＋ 項目を追加", color = Palette.Accent, fontSize = 13.sp)
         }
     }
@@ -512,14 +517,14 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
             Row(Modifier.fillMaxWidth()) {
                 for (cell in week) {
                     if (cell == null) {
-                        Spacer(Modifier.weight(1f).height(38.dp))
+                        Spacer(Modifier.weight(1f).height(48.dp))
                     } else {
                         val date = month.atDay(cell)
                         val isSel = date == selected
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(38.dp)
+                                .height(48.dp)
                                 .padding(2.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (isSel) Palette.Accent else Palette.Paper)
@@ -538,7 +543,7 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                     }
                 }
                 if (week.size < 7) {
-                    repeat(7 - week.size) { Spacer(Modifier.weight(1f).height(38.dp)) }
+                    repeat(7 - week.size) { Spacer(Modifier.weight(1f).height(48.dp)) }
                 }
             }
         }
@@ -681,18 +686,22 @@ private fun AudioPlayerControls(file: File) {
     var failed by remember(file.absolutePath) { mutableStateOf(false) }
     val lifecycle = (LocalActivity.current as? LifecycleOwner)?.lifecycle
     DisposableEffect(file.absolutePath, lifecycle) {
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
         val media = MediaPlayer()
         media.setOnPreparedListener {
+            if (released.get()) return@setOnPreparedListener
             player = it
-            durationMs = it.duration.coerceAtLeast(0)
+            durationMs = runCatching { it.duration.coerceAtLeast(0) }.getOrDefault(0)
         }
         media.setOnErrorListener { _, _, _ ->
+            if (released.get()) return@setOnErrorListener true
             failed = true
             playing = false
             player = null
             true
         }
         media.setOnCompletionListener {
+            if (released.get()) return@setOnCompletionListener
             playing = false
             positionMs = 0
             runCatching { it.seekTo(0) }
@@ -702,15 +711,19 @@ private fun AudioPlayerControls(file: File) {
             media.prepareAsync()
         }.onFailure { failed = true }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && playing) {
-                runCatching { media.pause() }
+            if (event == Lifecycle.Event.ON_STOP && !released.get()) {
+                runCatching { if (media.isPlaying) media.pause() }
                 playing = false
             }
         }
         lifecycle?.addObserver(observer)
         onDispose {
+            released.set(true)
             lifecycle?.removeObserver(observer)
-            media.release()
+            media.setOnPreparedListener(null)
+            media.setOnErrorListener(null)
+            media.setOnCompletionListener(null)
+            runCatching { media.release() }
             player = null
         }
     }
@@ -769,17 +782,51 @@ private fun AudioPlayerControls(file: File) {
 /** v0.9.0：動画プレイヤー（VideoView＋標準コントローラー）。 */
 @Composable
 private fun VideoPlayerView(file: File) {
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
+    var viewRef by remember(file.absolutePath) { mutableStateOf<VideoView?>(null) }
+    val lifecycle = (LocalActivity.current as? LifecycleOwner)?.lifecycle
+    DisposableEffect(file.absolutePath, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) runCatching { viewRef?.pause() }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            viewRef?.let { view ->
+                runCatching {
+                    view.setOnErrorListener(null)
+                    view.setMediaController(null)
+                    view.stopPlayback()
+                }
+            }
+        }
+    }
+    if (failed) {
+        Text("この動画を再生できませんでした", color = Palette.Orange)
+        return
+    }
     key(file.absolutePath) {
         AndroidView(
             factory = { ctx ->
                 VideoView(ctx).apply {
+                    setOnErrorListener { _, _, _ ->
+                        failed = true
+                        true
+                    }
                     val controller = MediaController(ctx)
                     controller.setAnchorView(this)
                     setMediaController(controller)
                     setVideoPath(file.absolutePath)
+                    viewRef = this
                 }
             },
-            onRelease = { it.stopPlayback() },
+            onRelease = { view ->
+                runCatching {
+                    view.setOnErrorListener(null)
+                    view.setMediaController(null)
+                    view.stopPlayback()
+                }
+            },
             modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Ink),
         )
     }

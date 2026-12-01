@@ -235,7 +235,7 @@ fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
         }
         Text(
             spec.glyph,
-            fontSize = 42.sp,
+            fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
             color = ink,
             modifier = Modifier

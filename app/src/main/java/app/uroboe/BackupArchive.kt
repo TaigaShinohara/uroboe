@@ -15,6 +15,9 @@ internal object BackupArchive {
     private const val METADATA = "memos.json"
     private const val ATTACHMENTS = "attachments/"
     private const val MAX_METADATA_BYTES = 64L * 1024 * 1024
+    /** 写真の多い書き出しを拒まない件数。それ以上は途中で止める。 */
+    private const val MAX_FILES = 4000
+    private const val FREE_SPACE_MARGIN_BYTES = 32L * 1024 * 1024
 
     fun write(output: OutputStream, metadata: String, attachments: Map<String, File>) {
         val payload = metadata.toByteArray(Charsets.UTF_8)
@@ -32,7 +35,12 @@ internal object BackupArchive {
         }
     }
 
-    fun read(input: InputStream, staging: File, readManifest: (String) -> Map<String, Long>): Map<String, File> {
+    fun read(
+        input: InputStream,
+        staging: File,
+        isCancelled: () -> Boolean = { false },
+        readManifest: (String) -> Map<String, Long>,
+    ): Map<String, File> {
         val buffered = BufferedInputStream(input)
         buffered.mark(4)
         val isZip = buffered.read() == 0x50 && buffered.read() == 0x4b
@@ -46,14 +54,18 @@ internal object BackupArchive {
         ZipInputStream(buffered).use { zip ->
             require(zip.nextEntry?.name == METADATA) { "The backup does not start with its metadata" }
             val expectedFiles = readManifest(readMetadata(zip))
+            require(expectedFiles.size <= MAX_FILES) { "The backup has too many files" }
             zip.closeEntry()
             while (true) {
+                if (isCancelled()) throw java.util.concurrent.CancellationException("restore cancelled")
                 val entry = zip.nextEntry ?: break
+                require(files.size < MAX_FILES) { "The backup has too many files" }
                 require(!entry.isDirectory && entry.name.startsWith(ATTACHMENTS))
                 val name = entry.name.removePrefix(ATTACHMENTS)
                 require(MemoStore.isLocalAttachmentName(name) && name !in files)
                 val size = requireNotNull(expectedFiles[name]) { "Unexpected attachment in the backup" }
                 require(size in 0..MemoLogic.MAX_ATTACHMENT_BYTES)
+                require(staging.usableSpace > size + FREE_SPACE_MARGIN_BYTES) { "Not enough free space" }
                 val file = File(staging, name)
                 FileOutputStream(file).use { out ->
                     copyBounded(zip, out, size)
