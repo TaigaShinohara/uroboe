@@ -41,12 +41,15 @@ class HomeWidget : AppWidgetProvider() {
             return views
         }
 
+        internal fun headlineFor(memos: List<Memo>, now: Long): String {
+            val top = MemoLogic.sortActiveByForgettingCurve(memos, now).firstOrNull()
+            val text = top?.title.orEmpty()
+            return text.ifBlank { if (top == null) "メモは、ここに静かにおいておけます" else "（題名のないメモ）" }
+        }
+
         private fun headline(context: Context): String {
             val store = MemoStoreHolder.get(context)
-            val now = store.effectiveNow()
-            val top = MemoLogic.sortActiveByForgettingCurve(store.data.value.memos, now).firstOrNull()
-            val text = top?.body?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-            return text.ifBlank { if (top == null) "メモは、ここに静かにおいておけます" else "（題名のないメモ）" }
+            return headlineFor(store.data.value.memos, store.effectiveNow())
         }
     }
 }

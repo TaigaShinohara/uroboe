@@ -319,4 +319,22 @@ class MemoLogicTest {
         assertEquals("3時間前", MemoLogic.elapsedLabel(t0, t0 + 3 * hour))
         assertEquals("5日前", MemoLogic.elapsedLabel(t0, t0 + 5 * day))
     }
+
+    @Test
+    fun widgetHeadlineUsesMemoTitleFallbacks() {
+        assertEquals("メモは、ここに静かにおいておけます", HomeWidget.headlineFor(emptyList(), t0))
+
+        val quiz = memo(body = "").copy(question = "英単語の意味は？", answer = "答え")
+        assertEquals("英単語の意味は？", HomeWidget.headlineFor(listOf(quiz), t0))
+
+        val attachmentOnly = memo(body = "").copy(
+            attachments = listOf(Attachment("a1", "領収書.pdf", "application/pdf", 128L, t0, "a1.pdf")),
+        )
+        assertEquals("領収書.pdf", HomeWidget.headlineFor(listOf(attachmentOnly), t0))
+
+        val blockOnly = memo(body = "").copy(
+            blocks = listOf(MemoBlock("b1", BlockType.COUNTER, title = "水やり回数")),
+        )
+        assertEquals("水やり回数", HomeWidget.headlineFor(listOf(blockOnly), t0))
+    }
 }
