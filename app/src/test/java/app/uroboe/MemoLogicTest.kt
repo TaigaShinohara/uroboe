@@ -337,4 +337,30 @@ class MemoLogicTest {
         )
         assertEquals("水やり回数", HomeWidget.headlineFor(listOf(blockOnly), t0))
     }
+
+    @Test
+    fun newBlocksV0150DefaultsLabelsAndFormat() {
+        // v0.15.0：新ブロック3種の初期値・表示名・数値フォーマット
+        val progress = MemoLogic.newBlock(BlockType.PROGRESS, "p1")
+        assertEquals(0, progress.progress)
+        assertEquals("進捗バー", MemoLogic.blockTypeLabel(BlockType.PROGRESS))
+        assertEquals("進捗 0%", progress.summary)
+
+        val rating = MemoLogic.newBlock(BlockType.RATING, "r1")
+        assertEquals(0, rating.rating)
+        assertEquals("星の評価", MemoLogic.blockTypeLabel(BlockType.RATING))
+        assertEquals("評価 まだ", rating.summary)
+        assertEquals("★ 5", rating.copy(rating = 5).summary)
+
+        val measure = MemoLogic.newBlock(BlockType.MEASURE, "m1")
+        assertEquals("", measure.unit)
+        assertTrue(measure.measureValues.isEmpty())
+        assertEquals("数値の記録", MemoLogic.blockTypeLabel(BlockType.MEASURE))
+        assertEquals("数値の記録", measure.summary)
+
+        assertEquals("70", MemoLogic.formatMeasure(70.0))
+        assertEquals("68.5", MemoLogic.formatMeasure(68.5))
+        assertEquals("0.25", MemoLogic.formatMeasure(0.25))
+        assertEquals("-3.75", MemoLogic.formatMeasure(-3.75))
+    }
 }

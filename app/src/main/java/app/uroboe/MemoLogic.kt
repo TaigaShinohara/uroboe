@@ -23,7 +23,7 @@ data class Attachment(
 }
 
 /** v0.9.0：メモの中で使える部品（ブロック）の種類。 */
-enum class BlockType { CHECK, TOGGLE, TABS, CARD, COUNTER, CALENDAR, CELLS, PLAYER }
+enum class BlockType { CHECK, TOGGLE, TABS, CARD, COUNTER, CALENDAR, CELLS, PLAYER, PROGRESS, RATING, MEASURE }
 
 data class CheckItem(val text: String, val checked: Boolean = false)
 
@@ -55,6 +55,14 @@ data class MemoBlock(
     val cells: List<List<String>> = emptyList(),
     /** PLAYER：再生する添付のID。 */
     val attachmentId: String? = null,
+    /** PROGRESS：進み具合（0〜100）。v0.15.0。 */
+    val progress: Int = 0,
+    /** RATING：星の評価（0=未評価、1〜5）。v0.15.0。 */
+    val rating: Int = 0,
+    /** MEASURE：単位（kg・歩・円など）。v0.15.0。 */
+    val unit: String = "",
+    /** MEASURE：記録した数値の履歴（古い順、最新が末尾）。v0.15.0。 */
+    val measureValues: List<Double> = emptyList(),
 ) {
     /** ホームのカードに出す短い要約（例: ☑ 2/5）。 */
     val summary: String
@@ -70,6 +78,11 @@ data class MemoBlock(
             BlockType.CALENDAR -> selectedDate?.let { "📅 " + it.replace("-", "/") } ?: "カレンダー"
             BlockType.CELLS -> "表 ${cells.size}×${cells.maxOfOrNull { it.size } ?: 0}"
             BlockType.PLAYER -> "▶ プレイヤー"
+            BlockType.PROGRESS -> "進捗 $progress%"
+            BlockType.RATING -> if (rating > 0) "★ $rating" else "評価 まだ"
+            BlockType.MEASURE -> measureValues.lastOrNull()?.let {
+                MemoLogic.formatMeasure(it) + if (unit.isNotBlank()) " $unit" else ""
+            } ?: "数値の記録"
         }
 }
 
@@ -166,6 +179,19 @@ object MemoLogic {
         BlockType.CALENDAR -> MemoBlock(id, type)
         BlockType.CELLS -> MemoBlock(id, type, cells = listOf(listOf("", ""), listOf("", "")))
         BlockType.PLAYER -> MemoBlock(id, type)
+        BlockType.PROGRESS -> MemoBlock(id, type)
+        BlockType.RATING -> MemoBlock(id, type)
+        BlockType.MEASURE -> MemoBlock(id, type)
+    }
+
+    /** v0.15.0：数値の表示（70.0→「70」、68.5→「68.5」、小数第2位まで）。 */
+    fun formatMeasure(v: Double): String {
+        val scaled = kotlin.math.round(v * 100) / 100
+        return if (scaled == kotlin.math.floor(scaled) && kotlin.math.abs(scaled) < 1e15) {
+            scaled.toLong().toString()
+        } else {
+            scaled.toString()
+        }
     }
 
     /** ブロック種の表示名。 */
@@ -178,6 +204,9 @@ object MemoLogic {
         BlockType.CALENDAR -> "カレンダー"
         BlockType.CELLS -> "セル（表）"
         BlockType.PLAYER -> "プレイヤー"
+        BlockType.PROGRESS -> "進捗バー"
+        BlockType.RATING -> "星の評価"
+        BlockType.MEASURE -> "数値の記録"
     }
 
     /** 忘却曲線に沿った再浮上インターバル（1時間・1日・3日・7日・14日・30日・60日）。 */

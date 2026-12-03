@@ -137,6 +137,9 @@ fun blockIconKind(type: BlockType): ActionIconKind = when (type) {
     BlockType.CALENDAR -> ActionIconKind.BlockCalendar
     BlockType.CELLS -> ActionIconKind.BlockGrid
     BlockType.PLAYER -> ActionIconKind.BlockPlay
+    BlockType.PROGRESS -> ActionIconKind.BlockProgress
+    BlockType.RATING -> ActionIconKind.BlockStar
+    BlockType.MEASURE -> ActionIconKind.BlockMeasure
 }
 
 /** v0.9.0：ブロック1個の外枠（種別アイコン＋ラベル＋削除）。v0.14.0 でアイコンを追加。 */
@@ -294,6 +297,229 @@ private fun BlockEditor(
         BlockType.CALENDAR -> CalendarBlockEditor(block, onChange)
         BlockType.CELLS -> CellsBlockEditor(block, onChange)
         BlockType.PLAYER -> PlayerBlockEditor(block, memo, fileFor, onChange, onPickPlayerMedia, onOpenAttachment)
+        BlockType.PROGRESS -> ProgressBlockEditor(block, onChange)
+        BlockType.RATING -> RatingBlockEditor(block, onChange)
+        BlockType.MEASURE -> MeasureBlockEditor(block, onChange)
+    }
+}
+
+/** v0.15.0：進捗バー（0〜100%）。 */
+@Composable
+private fun ProgressBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Column {
+        BlockTextField(
+            value = block.title,
+            placeholder = "何の進み具合？（例：本の読み進み）",
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Slider(
+                value = block.progress.toFloat(),
+                onValueChange = { onChange(block.copy(progress = it.toInt().coerceIn(0, 100))) },
+                valueRange = 0f..100f,
+                modifier = Modifier.weight(1f).semantics { contentDescription = "進み具合" },
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "${block.progress}%",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = Palette.Accent,
+                modifier = Modifier.width(64.dp),
+                textAlign = TextAlign.End,
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (step in listOf(0, 25, 50, 75, 100)) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (block.progress == step) Palette.Accent else Palette.AccentBg)
+                        .clickable { onChange(block.copy(progress = step)) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "$step%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (block.progress == step) Palette.CardWhite else Palette.Accent,
+                    )
+                }
+            }
+            if (block.progress == 100) {
+                Text(
+                    "完了！",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Palette.Accent,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** v0.15.0：星の評価（★1〜5）。 */
+@Composable
+private fun RatingBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    Column {
+        BlockTextField(
+            value = block.title,
+            placeholder = "何の評価？（例：読んだ本）",
+            onChange = { onChange(block.copy(title = it)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            for (star in 1..5) {
+                val filled = star <= block.rating
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onChange(block.copy(rating = star)) }
+                        .semantics { contentDescription = "星$star" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (filled) "★" else "☆",
+                        fontSize = 30.sp,
+                        color = if (filled) Palette.Orange else Palette.InkSoft,
+                    )
+                }
+            }
+            if (block.rating > 0) {
+                TextButton(onClick = { onChange(block.copy(rating = 0)) }) {
+                    Text("クリア", color = Palette.InkSoft, fontSize = 12.5.sp)
+                }
+            } else {
+                Text(
+                    "星をタップで評価",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.InkSoft,
+                )
+            }
+        }
+    }
+}
+
+/** v0.15.0：数値の記録（履歴つき、最新と前回との差が出る）。 */
+@Composable
+private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    var input by rememberSaveable(block.id) { mutableStateOf("") }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BlockTextField(
+                value = block.title,
+                placeholder = "何を測る？（例：体重）",
+                onChange = { onChange(block.copy(title = it)) },
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .width(76.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, Palette.Line, RoundedCornerShape(8.dp))
+                    .background(Palette.Paper)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                BlockTextField(
+                    value = block.unit,
+                    placeholder = "単位",
+                    onChange = { v -> onChange(block.copy(unit = v.take(8))) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        val latest = block.measureValues.lastOrNull()
+        val previous = block.measureValues.getOrNull(block.measureValues.size - 2)
+        if (latest != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                Text(
+                    MemoLogic.formatMeasure(latest),
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Palette.Accent,
+                )
+                if (block.unit.isNotBlank()) {
+                    Text(
+                        " ${block.unit}",
+                        fontSize = 15.sp,
+                        color = Palette.InkSoft,
+                        modifier = Modifier.padding(start = 2.dp),
+                    )
+                }
+                if (previous != null) {
+                    val delta = latest - previous
+                    val deltaText = when {
+                        delta > 0 -> "前回より +${MemoLogic.formatMeasure(delta)}"
+                        delta < 0 -> "前回より −${MemoLogic.formatMeasure(-delta)}"
+                        else -> "前回と同じ"
+                    }
+                    Text(
+                        deltaText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.InkSoft,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+            }
+            if (block.measureValues.size > 1) {
+                Text(
+                    "これまで：" + block.measureValues.takeLast(5).joinToString(" → ") { MemoLogic.formatMeasure(it) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.InkSoft,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, Palette.Line, RoundedCornerShape(8.dp))
+                    .background(Palette.Paper)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                BasicTextField(
+                    value = input,
+                    onValueChange = { v -> input = v.filter { it.isDigit() || it == '.' || it == '-' }.take(12) },
+                    textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink),
+                    cursorBrush = SolidColor(Palette.Accent),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    decorationBox = { inner ->
+                        if (input.isEmpty()) {
+                            Text("数値を入力", fontSize = 15.sp, color = blockHintColor)
+                        }
+                        inner()
+                    },
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = {
+                val v = input.toDoubleOrNull() ?: return@OutlinedButton
+                onChange(block.copy(measureValues = (block.measureValues + v).takeLast(50)))
+                input = ""
+            }) {
+                Text("記録する", color = Palette.Accent)
+            }
+        }
+        if (block.measureValues.isNotEmpty()) {
+            TextButton(onClick = {
+                onChange(block.copy(measureValues = block.measureValues.dropLast(1)))
+            }) {
+                Text("最後の記録を消す", color = Palette.InkSoft, fontSize = 12.5.sp)
+            }
+        }
     }
 }
 

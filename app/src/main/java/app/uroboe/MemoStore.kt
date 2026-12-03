@@ -755,6 +755,13 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         }
         o.put("cells", cells)
         o.put("attachmentId", b.attachmentId ?: JSONObject.NULL)
+        // v0.15.0：進捗バー／星の評価／数値の記録
+        o.put("progress", b.progress)
+        o.put("rating", b.rating)
+        o.put("unit", b.unit)
+        val measures = JSONArray()
+        for (v in b.measureValues) measures.put(v)
+        o.put("measureValues", measures)
         return o
     }
 
@@ -783,6 +790,12 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                 cells += row
             }
         }
+        val measures = ArrayList<Double>()
+        o.optJSONArray("measureValues")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                if (!arr.isNull(i)) measures += arr.optDouble(i, 0.0)
+            }
+        }
         return MemoBlock(
             id = o.optString("id").ifBlank { return null },
             type = type,
@@ -796,6 +809,10 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             selectedDate = if (o.isNull("selectedDate")) null else o.optString("selectedDate").ifBlank { null },
             cells = cells,
             attachmentId = if (o.isNull("attachmentId")) null else o.optString("attachmentId").ifBlank { null },
+            progress = o.optInt("progress", 0).coerceIn(0, 100),
+            rating = o.optInt("rating", 0).coerceIn(0, 5),
+            unit = o.optString("unit", ""),
+            measureValues = measures.takeLast(50),
         )
     }
 

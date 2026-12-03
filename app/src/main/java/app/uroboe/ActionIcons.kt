@@ -23,6 +23,7 @@ enum class ActionIconKind {
     // v0.14.0：添付・追加・ブロック種別まわりの線アイコン（同じ 24dp グリッド・線画で統一）
     Photo, File, Plus, Minus, Refresh,
     BlockCheck, BlockToggle, BlockTabs, BlockCard, BlockCounter, BlockCalendar, BlockGrid, BlockPlay,
+    BlockProgress, BlockStar, BlockMeasure,
 }
 
 @Composable
@@ -159,6 +160,34 @@ fun ActionIcon(kind: ActionIconKind, color: Color, modifier: Modifier = Modifier
             ActionIconKind.BlockPlay -> {
                 drawCircle(color, radius = 8f * u, center = p(12f, 12f), style = stroke)
                 poly(listOf(p(10f, 8.8f), p(15.8f, 12f), p(10f, 15.2f)), close = true)
+            }
+            ActionIconKind.BlockProgress -> {
+                drawRoundRect(
+                    color,
+                    topLeft = p(3.5f, 9f),
+                    size = Size(17f * u, 6f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f * u, 3f * u),
+                    style = stroke,
+                )
+                line(p(6.5f, 12f), p(13.5f, 12f), 2.6f * u)
+            }
+            ActionIconKind.BlockStar -> {
+                val cx = 12f
+                val cy = 12f
+                val outer = 8.2f
+                val inner = 3.4f
+                val pts = (0 until 10).map { i ->
+                    val r = if (i % 2 == 0) outer else inner
+                    val a = Math.toRadians(-90.0 + i * 36.0)
+                    p(cx + (r * kotlin.math.cos(a)).toFloat(), cy + (r * kotlin.math.sin(a)).toFloat())
+                }
+                poly(pts, close = true)
+            }
+            ActionIconKind.BlockMeasure -> {
+                line(p(5f, 4.5f), p(5f, 19.5f))
+                line(p(5f, 19.5f), p(19.5f, 19.5f))
+                poly(listOf(p(8f, 15.5f), p(12f, 10.5f), p(15.5f, 13f), p(18.5f, 7.5f)))
+                drawCircle(color, radius = 1.5f * u, center = p(18.5f, 7.5f))
             }
         }
     }

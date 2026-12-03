@@ -594,13 +594,16 @@ class MemoStoreTest {
             MemoBlock("b4", BlockType.CELLS, cells = listOf(listOf("a", "b"), listOf("c", "d"))),
             MemoBlock("b5", BlockType.TOGGLE, title = "買った？", switchOn = true),
             MemoBlock("b6", BlockType.TABS, tabs = listOf(TabItem("朝", "あさ"), TabItem("夜", "よる")), selectedTab = 1),
+            MemoBlock("b7", BlockType.PROGRESS, title = "本の読み進み", progress = 65),
+            MemoBlock("b8", BlockType.RATING, title = "読んだ本", rating = 4),
+            MemoBlock("b9", BlockType.MEASURE, title = "体重", unit = "kg", measureValues = listOf(69.3, 68.5)),
         )
         store.updateBlocks(memo.id, blocks, now = t0)
         store.flushPendingSave()
 
         val reloaded = MemoStore(dir)
         val loaded = reloaded.data.value.memos.first().blocks
-        assertEquals(6, loaded.size)
+        assertEquals(9, loaded.size)
         assertEquals(1, loaded[0].items.count { it.checked })
         assertEquals(12, loaded[1].count)
         assertEquals("2027-01-20", loaded[2].selectedDate)
@@ -609,6 +612,14 @@ class MemoStoreTest {
         assertEquals(1, loaded[5].selectedTab)
         assertEquals("☑ 1/2", loaded[0].summary)
         assertEquals("カウンター 12", loaded[1].summary)
+        // v0.15.0：新ブロック3種の永続化と要約
+        assertEquals(65, loaded[6].progress)
+        assertEquals("進捗 65%", loaded[6].summary)
+        assertEquals(4, loaded[7].rating)
+        assertEquals("★ 4", loaded[7].summary)
+        assertEquals("kg", loaded[8].unit)
+        assertEquals(listOf(69.3, 68.5), loaded[8].measureValues)
+        assertEquals("68.5 kg", loaded[8].summary)
     }
 
     @Test

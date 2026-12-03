@@ -340,10 +340,19 @@ class ScreenshotTest {
      */
     @Test
     fun editScreen_withBlocks() {
+        // v0.15.0：新ブロック3種も同じ画面で描画できること（画面下の方に並ぶ）
+        val base = TestFixtures.attachmentMemo()
+        val withNewBlocks = base.copy(
+            blocks = base.blocks + listOf(
+                MemoBlock("nb1", BlockType.PROGRESS, title = "本の読み進み", progress = 65),
+                MemoBlock("nb2", BlockType.RATING, title = "読んだ本", rating = 4),
+                MemoBlock("nb3", BlockType.MEASURE, title = "体重", unit = "kg", measureValues = listOf(69.3, 68.5)),
+            ),
+        )
         composeRule.setContent {
             AppShell {
                 EditScreen(
-                    memo = TestFixtures.attachmentMemo(),
+                    memo = withNewBlocks,
                     now = TestFixtures.NOW,
                     onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {},
                     onDefer = {}, onComplete = {}, onToggleLowPriority = {},
