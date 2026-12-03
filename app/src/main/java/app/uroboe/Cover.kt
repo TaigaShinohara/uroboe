@@ -2,11 +2,19 @@ package app.uroboe
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -89,8 +97,9 @@ fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
 }
 
 /** v0.14.0：仕様（spec）を直接渡す版。編集画面のプレビューはタイトルを固定して使う。 */
+/** v0.16.0：band=true のときは大きさ・角丸を呼び出し側の modifier に任せる（ヘッダー帯用）。 */
 @Composable
-fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier) {
+fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = false) {
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
     val bg = Color(bgArgb.toInt())
     val ink = Color(inkArgb.toInt())
@@ -101,7 +110,8 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier) {
         else -> 1.0f
     }
     Box(
-        modifier
+        if (band) modifier.background(bg)
+        else modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(RoundedCornerShape(10.dp))
@@ -252,38 +262,82 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier) {
 }
 
 /**
- * v0.10.1：編集系の画面に出す「サムネ（自動カバー）」設定。
- * 画像・動画の添付があるメモはそちらがサムネになるので、この欄は出さない。
- * 全体設定でカバーがオフの時も出さない。
+ * v0.16.0（本人指示）：カバーは編集系画面の「ヘッダー帯」として出す。
+ * 画像・動画の添付があるメモはそちらがサムネになるので帯は出さない。
+ * 全体設定でカバーがオフの時も出さない。判定はこの関数に集約する。
+ */
+fun coverApplies(memo: Memo, coverEnabled: Boolean): Boolean =
+    coverEnabled && memo.attachments.none { it.isImage || it.isVideo }
+
+/** ヘッダー帯の上に置く小さな丸ボタン（どの模様の上でも読めるよう紙色の地つき）。 */
+@Composable
+private fun HeaderChip(
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(Palette.Paper.copy(alpha = if (enabled) 0.94f else 0.6f))
+            .border(1.dp, Palette.Line, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/**
+ * v0.16.0：画面上部のヘッダー帯＝カバーそのもの。
+ * 左に「戻る」、右上に「別のデザインにする」（アイコンのみ）と、編集画面では「戻す」。
+ * v0.14.0 の固定ルールは維持：タイトルは開いた時点のもので固定し、
+ * 入力中は変わらない（coverSeed の変更だけその場で反映）。
  */
 @Composable
-fun CoverSettingSection(
+fun CoverHeaderBand(
     memo: Memo,
-    coverEnabled: Boolean,
     onReroll: () -> Unit,
+    onBack: () -> Unit,
+    canUndo: Boolean = false,
+    onUndo: (() -> Unit)? = null,
 ) {
-    if (!coverEnabled) return
-    if (memo.attachments.any { it.isImage || it.isVideo }) return
-    // v0.14.0（本人指摘）：タイトルは画面を開いた時点のもので固定する。
-    // 打つたびにプレビューが変わると落ち着かないため、入力中は変えない。
-    // 「別のデザインにする」（coverSeed の変更）だけはその場で反映する。
     val frozenTitle = androidx.compose.runtime.remember(memo.id) { memo.title }
     val spec = CoverLogic.specFor(memo.id, frozenTitle, memo.coverSeed)
-    androidx.compose.foundation.layout.Column {
-        Text(
-            "サムネ（自動カバー）",
-            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-            color = Palette.Accent,
-        )
-        androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
-        CoverArt(spec)
-        androidx.compose.material3.TextButton(onClick = onReroll) {
-            androidx.compose.foundation.layout.Row(
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
+    Box(Modifier.fillMaxWidth().height(112.dp)) {
+        CoverArt(spec, Modifier.matchParentSize(), band = true)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            HeaderChip(contentDescription = "前の画面に戻る", onClick = onBack) {
+                Text("←", fontSize = 20.sp, color = Palette.InkSoft)
+            }
+            Spacer(Modifier.weight(1f))
+            if (onUndo != null) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Palette.Paper.copy(alpha = if (canUndo) 0.94f else 0.6f))
+                        .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
+                        .clickable(enabled = canUndo, onClick = onUndo)
+                        .semantics { contentDescription = "編集を1つ元に戻す" }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    Text(
+                        "↩ 戻す",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canUndo) Palette.Accent else Palette.InkSoft.copy(alpha = 0.45f),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            HeaderChip(contentDescription = "別のデザインにする", onClick = onReroll) {
                 ActionIcon(ActionIconKind.Refresh, Palette.Accent)
-                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
-                Text("別のデザインにする", color = Palette.Accent)
             }
         }
     }

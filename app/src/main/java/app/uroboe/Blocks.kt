@@ -188,6 +188,10 @@ fun BlocksSection(
     onPickPlayerMedia: (String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
     onNewBlockId: () -> String,
+    // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンのみで一列に並べる。
+    // 両方渡されたときだけ、その一列（AddActionsRow）をこのセクションの末尾に出す。
+    onAddPhoto: (() -> Unit)? = null,
+    onAddFile: (() -> Unit)? = null,
 ) {
     val blocks = memo.blocks
     var blockToDelete by rememberSaveable(memo.id) { mutableStateOf<String?>(null) }
@@ -195,6 +199,18 @@ fun BlocksSection(
         onBlocksChange(blocks.map { if (it.id == updated.id) updated else it })
     }
     Column {
+        // v0.16.0：追加の一列はブロックより前に置く（以前の「添付の下にボタン」の並びを維持し、
+        // ブロックが多いメモでも追加ボタンが画面外に沈まないようにする）
+        if (onAddPhoto != null && onAddFile != null) {
+            AddActionsRow(
+                onAddPhoto = onAddPhoto,
+                onAddFile = onAddFile,
+                onAddBlock = { type ->
+                    if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         for (block in blocks) {
             key(block.id) {
                 BlockShell(block = block, onDelete = { blockToDelete = block.id }) {
@@ -209,8 +225,10 @@ fun BlocksSection(
                 }
             }
         }
-        BlockAddButton("ブロックを追加") { type ->
-            if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+        if (onAddPhoto == null || onAddFile == null) {
+            BlockAddButton("ブロックを追加") { type ->
+                if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
+            }
         }
         if (blocks.size >= 40) {
             Text("ブロックは40個までです。今あるものはそのまま残せます。", color = Palette.InkSoft, style = MaterialTheme.typography.bodySmall)
@@ -263,6 +281,53 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
                     leadingIcon = { ActionIcon(blockIconKind(type), Palette.Accent) },
                     onClick = { menuOpen = false; onAdd(type) },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * v0.16.0（本人指示）：写真を追加／ファイルを追加／ブロックを追加 を
+ * アイコンのみのボタンで一列に並べる。ラベルは読み上げ名（contentDescription）に残す。
+ */
+@Composable
+fun AddActionsRow(
+    onAddPhoto: () -> Unit,
+    onAddFile: () -> Unit,
+    onAddBlock: (BlockType) -> Unit,
+) {
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(
+            onClick = onAddPhoto,
+            modifier = Modifier.weight(1f).semantics { contentDescription = "写真を追加" },
+        ) {
+            ActionIcon(ActionIconKind.Photo, Palette.Accent)
+        }
+        OutlinedButton(
+            onClick = onAddFile,
+            modifier = Modifier.weight(1f).semantics { contentDescription = "ファイルを追加" },
+        ) {
+            ActionIcon(ActionIconKind.File, Palette.Accent)
+        }
+        Box(Modifier.weight(1f)) {
+            OutlinedButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "ブロックを追加" },
+            ) {
+                ActionIcon(ActionIconKind.Plus, Palette.Accent)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                for (type in BlockType.entries) {
+                    DropdownMenuItem(
+                        text = { Text(MemoLogic.blockTypeLabel(type)) },
+                        leadingIcon = { ActionIcon(blockIconKind(type), Palette.Accent) },
+                        onClick = { menuOpen = false; onAddBlock(type) },
+                    )
+                }
             }
         }
     }

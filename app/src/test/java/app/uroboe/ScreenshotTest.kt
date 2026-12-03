@@ -72,6 +72,15 @@ class ScreenshotTest {
         assertTrue("ノードの幅が0です（レイアウト崩壊の疑い）: $text", node.boundsInRoot.width > 0f)
     }
 
+    /** v0.16.0：アイコンのみのボタンは読み上げ名（contentDescription）で確かめる。 */
+    private fun assertDescHealthy(desc: String) {
+        val node = composeRule.onNodeWithContentDescription(desc)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+        assertTrue("ノードの高さが0です（レイアウト崩壊の疑い）: $desc", node.boundsInRoot.height > 0f)
+        assertTrue("ノードの幅が0です（レイアウト崩壊の疑い）: $desc", node.boundsInRoot.width > 0f)
+    }
+
     @Test
     fun home_withMemos() {
         composeRule.setContent {
@@ -361,8 +370,8 @@ class ScreenshotTest {
             }
         }
         capture("edit_blocks")
-        assertNodeHealthy("写真を追加")
-        assertNodeHealthy("ファイルを追加")
+        assertDescHealthy("写真を追加")
+        assertDescHealthy("ファイルを追加")
         assertNodeHealthy("チェックボックス")
         // カウンター block はスクロール領域の下の方にあり、この画面高では写らない
         // （ホームの要約チップ「カウンター 3」とストアの永続化テストで担保する）
@@ -399,13 +408,18 @@ class ScreenshotTest {
             }
         }
         capture("edit_largefont")
+        // v0.16.0（本人指示で一列レイアウトに変更）：1行固定の旧契約は置き換え、
+        // 「2行までで収まり、省略（…）で切れていないこと」を新しい契約とする
         for (label in listOf("そろそろやる", "まだやらない", "いつかやればいいへ", "やった")) {
             assertNodeHealthy(label)
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
-            assertTrue("$label (${layout.lineCount} lines)", layout.lineCount == 1 && !layout.isLineEllipsized(0))
+            assertTrue(
+                "$label (${layout.lineCount} lines)",
+                layout.lineCount in 1..2 && (0 until layout.lineCount).none { layout.isLineEllipsized(it) },
+            )
         }
     }
 }

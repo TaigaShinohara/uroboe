@@ -809,7 +809,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.15.0\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.16.0\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
                         "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
@@ -1642,6 +1642,15 @@ fun WriteScreen(
         Column(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding()
         ) {
+            // v0.16.0（本人指示）：メモができてカバーが付くようになったら、ヘッダー帯に切り替える
+            val bandMemo = createdMemo
+            if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) {
+                CoverHeaderBand(
+                    memo = bandMemo,
+                    onReroll = { onRerollCover(bandMemo.id) },
+                    onBack = { onDismiss() },
+                )
+            } else {
             // v0.6.0：戻るは M3 の TopAppBar に集約
             TopAppBar(
                 title = {},
@@ -1656,6 +1665,7 @@ fun WriteScreen(
                     titleContentColor = Palette.Ink,
                 ),
             )
+            }
             Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             Column(
                 Modifier
@@ -1695,12 +1705,7 @@ fun WriteScreen(
                 val memo = createdMemo
                 if (memo != null) {
                     Spacer(Modifier.height(10.dp))
-                    // v0.14.0（本人指示）：サムネのプレビューはメモの上部（本文のすぐ下）に置く
-                    CoverSettingSection(
-                        memo = memo,
-                        coverEnabled = coverEnabled,
-                        onReroll = { onRerollCover(memo.id) },
-                    )
+                    // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
                     AttachmentEditorList(
                         memo = memo,
                         fileFor = attachmentFile,
@@ -1717,6 +1722,12 @@ fun WriteScreen(
                         },
                         onOpenAttachment = onOpenAttachment,
                         onNewBlockId = onNewBlockId,
+                        onAddPhoto = {
+                            photoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onAddFile = { fileLauncher.launch(arrayOf("*/*")) },
                     )
                 }
             }
@@ -1736,42 +1747,20 @@ fun WriteScreen(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
-            // v0.9.0：添付ボタン（写真／ファイル）
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        photoLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ActionIcon(ActionIconKind.Photo, Palette.Accent)
-                        Spacer(Modifier.width(6.dp))
-                        Text("写真を追加", color = Palette.Accent)
-                    }
-                }
-                OutlinedButton(
-                    onClick = { fileLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ActionIcon(ActionIconKind.File, Palette.Accent)
-                        Spacer(Modifier.width(6.dp))
-                        Text("ファイルを追加", color = Palette.Accent)
-                    }
-                }
-            }
+            // v0.16.0（本人指示）：メモがまだ無い間も、写真／ファイル／ブロック追加は
+            // アイコンのみの一列で出す（メモがある間は BlocksSection 側の一列になる）
             if (createdMemo == null) {
-                BlockAddButton(
-                    label = "ブロックを追加する（チェックやカウンターなど）",
-                    plain = true,
-                    onAdd = { type -> onCreatedIdChange(onCreateWithBlock(type)) },
-                )
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    AddActionsRow(
+                        onAddPhoto = {
+                            photoLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onAddFile = { fileLauncher.launch(arrayOf("*/*")) },
+                        onAddBlock = { type -> onCreatedIdChange(onCreateWithBlock(type)) },
+                    )
+                }
             }
             }
         }
@@ -1802,27 +1791,31 @@ private fun DetailActionButton(
         haptic.performHapticFeedback(hapticType)
         onClick()
     }
+    // v0.16.0（本人指示）：アイコンを上に、テキストをその下に置く縦並び
     val content: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             ActionIcon(icon, LocalContentColor.current)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text,
-                style = MaterialTheme.typography.labelLarge,
-                // v0.7.1（U-5）：フォント拡大時に切れないよう2行まで許す
+                // v0.16.0：一列×4で最も長い「いつかやればいいへ」が、360dp幅＋文字1.3倍でも
+                // 2行に収まる大きさ（実測で担保：editScreen_largeFont_longCaption）
+                fontSize = 10.sp,
+                lineHeight = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                // 狭い列でも切れないよう2行まで許す
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
-    // v0.7.1（U-5）：完全な丸型（999.dp）だと、フォント拡大で文字が複数行になったときに
-    // 四隅が文字に食い込むため、角丸を 28.dp に抑えて文字の置き場所を確保する
-    val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+    val padding = PaddingValues(horizontal = 2.dp, vertical = 10.dp)
     when (kind) {
         DetailButtonKind.Filled -> Button(
             onClick = wrappedClick,
             modifier = modifier,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1832,7 +1825,7 @@ private fun DetailActionButton(
         DetailButtonKind.Tonal -> FilledTonalButton(
             onClick = wrappedClick,
             modifier = modifier,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1842,7 +1835,7 @@ private fun DetailActionButton(
         DetailButtonKind.Outlined -> OutlinedButton(
             onClick = wrappedClick,
             modifier = modifier,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
@@ -1851,7 +1844,7 @@ private fun DetailActionButton(
         DetailButtonKind.Danger -> OutlinedButton(
             onClick = wrappedClick,
             modifier = modifier,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = MaterialTheme.colorScheme.error,
             ),
@@ -2003,6 +1996,17 @@ fun EditScreen(
         Column(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding()
         ) {
+            // v0.16.0（本人指示）：カバーがあるメモは、カバーをヘッダー帯として出す
+            // （戻る／戻す／別のデザインにする は帯の上に重ねる）。無いメモは従来の TopAppBar。
+            if (coverApplies(memo, coverEnabled)) {
+                CoverHeaderBand(
+                    memo = memo,
+                    onReroll = { onRerollCover(memo.id) },
+                    onBack = onBack,
+                    canUndo = undoStack.isNotEmpty(),
+                    onUndo = { undo() },
+                )
+            } else {
             // v0.6.0：戻る／元に戻すは M3 の TopAppBar に集約
             TopAppBar(
                 title = {},
@@ -2029,6 +2033,7 @@ fun EditScreen(
                     titleContentColor = Palette.Ink,
                 ),
             )
+            }
             Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             // v0.5：状態は1行に統合（日付 ・ 寝かせ具合）。西暦と「作成：」は落とした
             val dueLabel = MemoLogic.dueStatusLabel(memo, now)
@@ -2063,12 +2068,7 @@ fun EditScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
             ) {
-                // v0.14.0（本人指示）：サムネのプレビューはメモの上部に置く
-                CoverSettingSection(
-                    memo = memo,
-                    coverEnabled = coverEnabled,
-                    onReroll = { onRerollCover(memo.id) },
-                )
+                // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
                 if (memo.isQuiz) {
                     BasicTextField(
                         value = question,
@@ -2142,35 +2142,8 @@ fun EditScreen(
                     onOpen = onOpenAttachment,
                     onRemove = onRemoveAttachment,
                 )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            photoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ActionIcon(ActionIconKind.Photo, Palette.Accent)
-                            Spacer(Modifier.width(6.dp))
-                            Text("写真を追加", color = Palette.Accent)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { fileLauncher.launch(arrayOf("*/*")) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ActionIcon(ActionIconKind.File, Palette.Accent)
-                            Spacer(Modifier.width(6.dp))
-                            Text("ファイルを追加", color = Palette.Accent)
-                        }
-                    }
-                }
+                // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンのみの一列
+                // （BlocksSection の末尾の AddActionsRow に集約した）
                 BlocksSection(
                     memo = memo,
                     fileFor = attachmentFile,
@@ -2181,6 +2154,12 @@ fun EditScreen(
                     },
                     onOpenAttachment = onOpenAttachment,
                     onNewBlockId = onNewBlockId,
+                    onAddPhoto = {
+                        photoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onAddFile = { fileLauncher.launch(arrayOf("*/*")) },
                 )
                 Spacer(Modifier.height(10.dp))
             }
@@ -2210,7 +2189,6 @@ fun EditScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailActions(
     memo: Memo,
@@ -2221,39 +2199,34 @@ private fun DetailActions(
     onToggleLowPriority: (Boolean) -> Unit,
     onRequestDelete: () -> Unit,
 ) {
-    val fontScale = LocalDensity.current.fontScale
-    val heightLimit = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp)) {
-        val useOneColumn = fontScale > 1.15f || maxWidth < 312.dp
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().heightIn(max = heightLimit).verticalScroll(rememberScrollState()),
-            maxItemsInEachRow = if (useOneColumn) 1 else 2,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val button = Modifier.weight(1f)
-            if (memo.lowPriority) {
-                DetailActionButton(
-                    "そろそろやろうへ戻す", ActionIconKind.Undo, { onToggleLowPriority(false) },
-                    DetailButtonKind.Tonal, button,
-                )
-                DetailActionButton("削除する", ActionIconKind.Trash, onRequestDelete, DetailButtonKind.Danger, button)
+    // v0.16.0（本人指示）：操作ボタンは一列に並べる（アイコン上＋テキスト下）。
+    // 以前の2列／拡大文字で1列への切替は、本人の指示で一列固定に置き換えた。
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val button = Modifier.weight(1f)
+        if (memo.lowPriority) {
+            DetailActionButton(
+                "そろそろやろうへ戻す", ActionIconKind.Undo, { onToggleLowPriority(false) },
+                DetailButtonKind.Tonal, button,
+            )
+            DetailActionButton("削除する", ActionIconKind.Trash, onRequestDelete, DetailButtonKind.Danger, button)
+        } else {
+            val committed = memo.willDoAt != null
+            if (committed) {
+                DetailActionButton("固定を外す", ActionIconKind.Undo, onClearWillDo, DetailButtonKind.Filled, button)
+                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
             } else {
-                val committed = memo.willDoAt != null
-                if (committed) {
-                    DetailActionButton("固定を外す", ActionIconKind.Undo, onClearWillDo, DetailButtonKind.Filled, button)
-                    DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
-                } else {
-                    DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo, DetailButtonKind.Filled, button)
-                }
-                DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, DetailButtonKind.Outlined, button)
-                DetailActionButton(
-                    "いつかやればいいへ", ActionIconKind.Bookmark, { onToggleLowPriority(true) },
-                    DetailButtonKind.Outlined, button,
-                )
-                if (!committed) {
-                    DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
-                }
+                DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo, DetailButtonKind.Filled, button)
+            }
+            DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, DetailButtonKind.Outlined, button)
+            DetailActionButton(
+                "いつかやればいいへ", ActionIconKind.Bookmark, { onToggleLowPriority(true) },
+                DetailButtonKind.Outlined, button,
+            )
+            if (!committed) {
+                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
             }
         }
     }

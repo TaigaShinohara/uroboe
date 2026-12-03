@@ -65,12 +65,13 @@ class UiInteractionTest {
     @Test
     fun choosingBlockTypeCreatesDraftOnlyAfterSelection() {
         val store = openNewMemo()
-        composeRule.onNodeWithText("ブロックを追加する（チェックやカウンターなど）").performClick()
+        // v0.16.0：追加ボタンはアイコンのみ（読み上げ名で操作する）
+        composeRule.onNodeWithContentDescription("ブロックを追加").performClick()
         composeRule.onNodeWithText("チェックボックス").assertIsDisplayed()
         assertTrue(store.data.value.memos.isEmpty())
 
         composeRule.onNodeWithText("チェックボックス").performClick()
-        composeRule.onNodeWithText("ブロックを追加").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("ブロックを追加").assertIsDisplayed()
         assertEquals(BlockType.CHECK, store.data.value.memos.single().blocks.single().type)
     }
 
