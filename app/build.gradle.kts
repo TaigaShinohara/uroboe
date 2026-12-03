@@ -74,7 +74,8 @@ android {
                 }
                 // Robolectric のネイティブライブラリ展開先をプロジェクト内に寄せる
                 // （この VM の /tmp は 512MB の tmpfs で、他プロジェクトの展開残りで埋まると展開に失敗する）
-                it.systemProperty("java.io.tmpdir", rootDir.resolve(".local/tmp").absolutePath)
+                val tmpDir = rootDir.resolve(".local/tmp").apply { mkdirs() }
+                it.systemProperty("java.io.tmpdir", tmpDir.absolutePath)
                 // この VM では Java の直通ネットワークが使えないため、Robolectric の
                 // ランタイム取得もローカル mirror 経由にする（mirror は build.sh が設定した時だけ有効）
                 val mirror = System.getenv("UROBOE_MIRROR")

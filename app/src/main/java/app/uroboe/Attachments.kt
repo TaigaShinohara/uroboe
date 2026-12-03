@@ -205,7 +205,7 @@ fun HomeAttachmentPreview(
             CoverArt(memo)
         }
         if (thumbBitmap == null && memo.attachments.isNotEmpty()) {
-            if (coverEnabled) Spacer(Modifier.height(6.dp)) else Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(6.dp))
             val first = memo.attachments.first()
             Box(
                 Modifier
@@ -323,6 +323,7 @@ internal fun importUris(
     draftBody: String = "",
     playerBlockId: String? = null,
     isCancelled: () -> Boolean = { false },
+    onDraftCreated: (Long) -> Unit = {},
 ): AttachmentImport {
     var destination = memoId
     var count = 0
@@ -344,7 +345,10 @@ internal fun importUris(
             resolver.openInputStream(uri)?.use { stream ->
                 val id = destination
                 if (id == null) {
-                    store.importIntoDraft(draftBody, stream, name, mime)?.also { destination = it.first }?.second
+                    store.importIntoDraft(draftBody, stream, name, mime)?.also {
+                        destination = it.first
+                        onDraftCreated(it.first)
+                    }?.second
                 } else {
                     store.importAttachment(id, stream, name, mime, playerBlockId = playerBlockId)
                 }

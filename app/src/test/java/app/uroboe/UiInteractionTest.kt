@@ -3,6 +3,7 @@ package app.uroboe
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -282,5 +283,39 @@ class UiInteractionTest {
         composeRule.onNodeWithText("つぎへ").performClick()
         composeRule.onNodeWithText("はじめる").performClick()
         assertTrue(done)
+    }
+
+    @Test
+    fun edit_undoRestoresOriginalWithoutLooping() {
+        var currentMemo = TestFixtures.dueMemo().copy(body = "元の本文")
+        composeRule.setContent {
+            UroboeTheme {
+                val memoState = androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(currentMemo)
+                }
+                EditScreen(
+                    memo = memoState.value,
+                    now = TestFixtures.NOW,
+                    onBack = {},
+                    onEdit = { body, q, a ->
+                        val updated = memoState.value.copy(body = body, question = q, answer = a)
+                        memoState.value = updated
+                        currentMemo = updated
+                    },
+                    onWillDo = {},
+                    onDefer = {},
+                    onComplete = {},
+                    onToggleLowPriority = {},
+                    onRequestDelete = {},
+                )
+            }
+        }
+        // 1秒以内の連続入力でも履歴が逆転・ループせず、1回の戻すで元の本文に戻る
+        composeRule.onNode(hasSetTextAction()).performTextInput("1")
+        composeRule.onNode(hasSetTextAction()).performTextInput("2")
+        composeRule.onNode(hasSetTextAction()).performTextInput("3")
+        composeRule.onNodeWithContentDescription("編集を1つ元に戻す").performClick()
+        assertEquals("元の本文", currentMemo.body)
+        composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsNotEnabled()
     }
 }

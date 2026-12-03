@@ -267,7 +267,13 @@ fun UroboeApp(store: MemoStore) {
         fileProgress = null
     }
 
-    fun <T> fileOperation(label: String, error: String, operation: () -> T, onResult: (T) -> Unit = {}) {
+    fun <T> fileOperation(
+        label: String,
+        error: String,
+        operation: () -> T,
+        onFinally: () -> Unit = {},
+        onResult: (T) -> Unit = {},
+    ) {
         if (fileProgress != null) return
         fileCancelled.set(false)
         fileProgress = label
@@ -279,6 +285,7 @@ fun UroboeApp(store: MemoStore) {
             } catch (_: Exception) {
                 fileMessage = error
             } finally {
+                onFinally()
                 fileProgress = null
                 fileJob = null
             }
@@ -286,12 +293,23 @@ fun UroboeApp(store: MemoStore) {
     }
 
     fun addAttachments(id: Long?, uris: List<Uri>, draftBody: String = "", playerId: String? = null, draft: Boolean = false) {
-        fileOperation("添付を取り込み中", "ファイルを添付できませんでした", {
-            importUris(
-                context.applicationContext, store, id, uris, draftBody, playerId,
-                isCancelled = { fileCancelled.get() },
-            )
-        }) { result ->
+        val createdDraftId = java.util.concurrent.atomic.AtomicReference<Long?>(null)
+        fileOperation(
+            label = "添付を取り込み中",
+            error = "ファイルを添付できませんでした",
+            operation = {
+                importUris(
+                    context.applicationContext, store, id, uris, draftBody, playerId,
+                    isCancelled = { fileCancelled.get() },
+                    onDraftCreated = { createdDraftId.set(it) },
+                )
+            },
+            onFinally = {
+                if (draft && writeOpen && writeMemoId == null) {
+                    createdDraftId.get()?.let { writeMemoId = it }
+                }
+            },
+        ) { result ->
             if (draft && writeOpen) writeMemoId = result.memoId
             if (result.importedCount < uris.size) {
                 fileMessage = if (result.importedCount == 0) {
@@ -323,8 +341,15 @@ fun UroboeApp(store: MemoStore) {
         }
     }
 
+    val detailMemo = detailId?.let { id -> data.memos.firstOrNull { it.id == id } }
+    var lastDetailMemo by remember { mutableStateOf<Memo?>(null) }
+    SideEffect { if (detailMemo != null) lastDetailMemo = detailMemo }
+    LaunchedEffect(detailId, detailMemo) {
+        if (detailId != null && detailMemo == null) detailId = null
+    }
+
     // バナー自動消去（別画面にいる間はタイマーを進めず、一覧に戻ってからカウント）
-    val onHome = !showOnboarding && !writeOpen && detailId == null
+    val onHome = !showOnboarding && !writeOpen && detailMemo == null
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(notice?.id, onHome, isStarted, accessibility) {
         val current = notice
@@ -367,10 +392,6 @@ fun UroboeApp(store: MemoStore) {
             now = store.effectiveNow()
         }
     }
-
-    val detailMemo = detailId?.let { id -> data.memos.firstOrNull { it.id == id } }
-    var lastDetailMemo by remember { mutableStateOf<Memo?>(null) }
-    SideEffect { if (detailMemo != null) lastDetailMemo = detailMemo }
 
     // v0.7.3：今日の再会（暦の節目）。「今日だけ閉じた」メモは出さない
     val dismissedKeys by store.dismissedKeys.collectAsState()
@@ -1914,21 +1935,6 @@ fun EditScreen(
     }
 
     fun persist(b: String, q: String, a: String) {
-        val storedOriginal = if (memo.isQuiz) {
-            Triple("", memo.question.orEmpty(), memo.answer.orEmpty())
-        } else {
-            Triple(memo.body, "", "")
-        }
-        val replacingStoredText = if (memo.isQuiz) {
-            (q.isNotBlank() || a.isNotBlank()) &&
-                (storedOriginal.second.isNotBlank() || storedOriginal.third.isNotBlank()) &&
-                (q != storedOriginal.second || a != storedOriginal.third)
-        } else {
-            b.isNotBlank() && storedOriginal.first.isNotBlank() && b != storedOriginal.first
-        }
-        if (replacingStoredText && undoStack.none { it == storedOriginal }) {
-            undoStack = listOf(storedOriginal) + undoStack
-        }
         if (memo.isQuiz) {
             // S-11：答えが空の旧クイズメモでも、質問だけの編集が保存されるようにする
             if (q.isNotBlank() || a.isNotBlank()) onEdit("", q, a)
@@ -1939,7 +1945,10 @@ fun EditScreen(
     fun pushHistory(field: Int) {
         val t = System.currentTimeMillis()
         if (field != lastField || t - lastPushAt > 1000) {
-            undoStack = (undoStack + Triple(body, question, answer)).takeLast(50)
+            val snapshot = Triple(body, question, answer)
+            if (undoStack.lastOrNull() != snapshot) {
+                undoStack = (undoStack + snapshot).takeLast(50)
+            }
             lastPushAt = t
             lastField = field
         }

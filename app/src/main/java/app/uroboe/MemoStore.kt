@@ -1045,6 +1045,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             recoveryUncertain = false
         }
         _lastSaveFailed.value = !finishPendingDeletion()
+        appContext?.let { runCatching { HomeWidget.refresh(it) } }
         return true
     }
 
