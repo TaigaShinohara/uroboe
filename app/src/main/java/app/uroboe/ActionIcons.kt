@@ -18,7 +18,12 @@ import androidx.compose.ui.unit.dp
  * 依存追加なしで揃えるため、24dp グリッドの単純な線画を Canvas で直接描く。
  * 形は意味から決める：上に固定＝上向き矢印／後まわし＝時計／保留＝しおり／完了＝チェック丸／戻す＝巻き戻し矢印／削除＝ゴミ箱。
  */
-enum class ActionIconKind { ToTop, Clock, Bookmark, CheckCircle, Undo, Trash }
+enum class ActionIconKind {
+    ToTop, Clock, Bookmark, CheckCircle, Undo, Trash,
+    // v0.14.0：添付・追加・ブロック種別まわりの線アイコン（同じ 24dp グリッド・線画で統一）
+    Photo, File, Plus, Minus, Refresh,
+    BlockCheck, BlockToggle, BlockTabs, BlockCard, BlockCounter, BlockCalendar, BlockGrid, BlockPlay,
+}
 
 @Composable
 fun ActionIcon(kind: ActionIconKind, color: Color, modifier: Modifier = Modifier) {
@@ -73,6 +78,87 @@ fun ActionIcon(kind: ActionIconKind, color: Color, modifier: Modifier = Modifier
                 poly(listOf(p(6.4f, 6.2f), p(7.4f, 19.8f), p(16.6f, 19.8f), p(17.6f, 6.2f)))
                 line(p(10.2f, 10f), p(10.5f, 16.8f))
                 line(p(13.8f, 10f), p(13.5f, 16.8f))
+            }
+            ActionIconKind.Photo -> {
+                drawRect(color, topLeft = p(4f, 5f), size = Size(16f * u, 14f * u), style = stroke)
+                drawCircle(color, radius = 1.7f * u, center = p(9f, 10f), style = stroke)
+                poly(listOf(p(4.5f, 18f), p(10f, 12.5f), p(14f, 16f), p(16.5f, 13.8f), p(19.5f, 17f)))
+            }
+            ActionIconKind.File -> {
+                poly(listOf(p(6f, 3.5f), p(14.5f, 3.5f), p(18.5f, 7.5f), p(18.5f, 20.5f), p(6f, 20.5f)), close = true)
+                poly(listOf(p(14.5f, 3.5f), p(14.5f, 7.5f), p(18.5f, 7.5f)))
+                line(p(9f, 13f), p(15.5f, 13f))
+                line(p(9f, 16.5f), p(15.5f, 16.5f))
+            }
+            ActionIconKind.Plus -> {
+                line(p(12f, 5f), p(12f, 19f))
+                line(p(5f, 12f), p(19f, 12f))
+            }
+            ActionIconKind.Minus -> {
+                line(p(5f, 12f), p(19f, 12f))
+            }
+            ActionIconKind.Refresh -> {
+                drawArc(
+                    color = color,
+                    startAngle = -60f,
+                    sweepAngle = 290f,
+                    useCenter = false,
+                    topLeft = p(4.5f, 4.5f),
+                    size = Size(15f * u, 15f * u),
+                    style = stroke,
+                )
+                val tip = p(18.6f, 4.4f)
+                poly(listOf(p(13.8f, 3.4f), tip, p(19.4f, 8.8f)))
+            }
+            ActionIconKind.BlockCheck -> {
+                drawRect(color, topLeft = p(4.5f, 4.5f), size = Size(15f * u, 15f * u), style = stroke)
+                poly(listOf(p(8.2f, 12.3f), p(11f, 15.2f), p(16f, 9.2f)))
+            }
+            ActionIconKind.BlockToggle -> {
+                drawRoundRect(
+                    color,
+                    topLeft = p(3.5f, 7.5f),
+                    size = Size(17f * u, 9f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.5f * u, 4.5f * u),
+                    style = stroke,
+                )
+                drawCircle(color, radius = 2.6f * u, center = p(15.5f, 12f), style = stroke)
+            }
+            ActionIconKind.BlockTabs -> {
+                poly(listOf(p(4f, 9f), p(9.5f, 9f), p(11.5f, 5.5f), p(20f, 5.5f), p(20f, 19f), p(4f, 19f)), close = true)
+                line(p(4f, 12.5f), p(20f, 12.5f))
+            }
+            ActionIconKind.BlockCard -> {
+                drawRoundRect(
+                    color,
+                    topLeft = p(4f, 5f),
+                    size = Size(16f * u, 14f * u),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.5f * u, 2.5f * u),
+                    style = stroke,
+                )
+                line(p(7.5f, 10f), p(16.5f, 10f))
+                line(p(7.5f, 14f), p(14f, 14f))
+            }
+            ActionIconKind.BlockCounter -> {
+                drawCircle(color, radius = 8f * u, center = p(12f, 12f), style = stroke)
+                line(p(12f, 8.5f), p(12f, 15.5f))
+                line(p(8.5f, 12f), p(15.5f, 12f))
+            }
+            ActionIconKind.BlockCalendar -> {
+                drawRect(color, topLeft = p(4f, 6f), size = Size(16f * u, 14f * u), style = stroke)
+                line(p(4f, 10.5f), p(20f, 10.5f))
+                line(p(8.5f, 3.5f), p(8.5f, 8f))
+                line(p(15.5f, 3.5f), p(15.5f, 8f))
+                drawCircle(color, radius = 1.6f * u, center = p(12f, 15.5f))
+            }
+            ActionIconKind.BlockGrid -> {
+                drawRect(color, topLeft = p(4.5f, 4.5f), size = Size(15f * u, 15f * u), style = stroke)
+                line(p(12f, 4.5f), p(12f, 19.5f))
+                line(p(4.5f, 12f), p(19.5f, 12f))
+            }
+            ActionIconKind.BlockPlay -> {
+                drawCircle(color, radius = 8f * u, center = p(12f, 12f), style = stroke)
+                poly(listOf(p(10f, 8.8f), p(15.8f, 12f), p(10f, 15.2f)), close = true)
             }
         }
     }

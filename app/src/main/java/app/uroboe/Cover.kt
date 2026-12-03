@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -84,7 +85,12 @@ object CoverLogic {
 
 @Composable
 fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
-    val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed)
+    CoverArt(CoverLogic.specFor(memo.id, memo.title, memo.coverSeed), modifier)
+}
+
+/** v0.14.0：仕様（spec）を直接渡す版。編集画面のプレビューはタイトルを固定して使う。 */
+@Composable
+fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier) {
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
     val bg = Color(bgArgb.toInt())
     val ink = Color(inkArgb.toInt())
@@ -258,6 +264,11 @@ fun CoverSettingSection(
 ) {
     if (!coverEnabled) return
     if (memo.attachments.any { it.isImage || it.isVideo }) return
+    // v0.14.0（本人指摘）：タイトルは画面を開いた時点のもので固定する。
+    // 打つたびにプレビューが変わると落ち着かないため、入力中は変えない。
+    // 「別のデザインにする」（coverSeed の変更）だけはその場で反映する。
+    val frozenTitle = androidx.compose.runtime.remember(memo.id) { memo.title }
+    val spec = CoverLogic.specFor(memo.id, frozenTitle, memo.coverSeed)
     androidx.compose.foundation.layout.Column {
         Text(
             "サムネ（自動カバー）",
@@ -265,9 +276,15 @@ fun CoverSettingSection(
             color = Palette.Accent,
         )
         androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
-        CoverArt(memo)
+        CoverArt(spec)
         androidx.compose.material3.TextButton(onClick = onReroll) {
-            Text("別のデザインにする", color = Palette.Accent)
+            androidx.compose.foundation.layout.Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                ActionIcon(ActionIconKind.Refresh, Palette.Accent)
+                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+                Text("別のデザインにする", color = Palette.Accent)
+            }
         }
     }
 }

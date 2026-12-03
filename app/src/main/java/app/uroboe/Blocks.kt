@@ -127,7 +127,19 @@ private fun BlockTextField(
     )
 }
 
-/** v0.9.0：ブロック1個の外枠（種別ラベル＋削除）。 */
+/** v0.14.0：ブロック種別ごとの線アイコン。 */
+fun blockIconKind(type: BlockType): ActionIconKind = when (type) {
+    BlockType.CHECK -> ActionIconKind.BlockCheck
+    BlockType.TOGGLE -> ActionIconKind.BlockToggle
+    BlockType.TABS -> ActionIconKind.BlockTabs
+    BlockType.CARD -> ActionIconKind.BlockCard
+    BlockType.COUNTER -> ActionIconKind.BlockCounter
+    BlockType.CALENDAR -> ActionIconKind.BlockCalendar
+    BlockType.CELLS -> ActionIconKind.BlockGrid
+    BlockType.PLAYER -> ActionIconKind.BlockPlay
+}
+
+/** v0.9.0：ブロック1個の外枠（種別アイコン＋ラベル＋削除）。v0.14.0 でアイコンを追加。 */
 @Composable
 private fun BlockShell(
     block: MemoBlock,
@@ -144,6 +156,8 @@ private fun BlockShell(
             .padding(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ActionIcon(blockIconKind(block.type), Palette.Accent)
+            Spacer(Modifier.width(6.dp))
             Text(
                 MemoLogic.blockTypeLabel(block.type),
                 style = MaterialTheme.typography.titleSmall,
@@ -154,6 +168,7 @@ private fun BlockShell(
                 Text("削除", color = Palette.Orange, fontSize = 12.5.sp)
             }
         }
+        Spacer(Modifier.height(6.dp))
         content()
     }
 }
@@ -191,7 +206,7 @@ fun BlocksSection(
                 }
             }
         }
-        BlockAddButton("＋ ブロックを追加") { type ->
+        BlockAddButton("ブロックを追加") { type ->
             if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
         }
         if (blocks.size >= 40) {
@@ -219,17 +234,30 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
             TextButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            ) { Text(label, color = Palette.InkSoft, fontSize = 13.sp) }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionIcon(ActionIconKind.Plus, Palette.InkSoft)
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, color = Palette.InkSoft, fontSize = 13.sp)
+                }
+            }
         } else {
             OutlinedButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            ) { Text(label, color = Palette.Accent) }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionIcon(ActionIconKind.Plus, Palette.Accent)
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, color = Palette.Accent)
+                }
+            }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             for (type in BlockType.entries) {
                 DropdownMenuItem(
                     text = { Text(MemoLogic.blockTypeLabel(type)) },
+                    leadingIcon = { ActionIcon(blockIconKind(type), Palette.Accent) },
                     onClick = { menuOpen = false; onAdd(type) },
                 )
             }
@@ -293,15 +321,29 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                     },
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = {
-                    onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
-                }) { Text("×", color = Palette.InkSoft) }
+                // v0.14.0：消す場所を大きく（40dp）して押しやすく
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
+                        }
+                        .semantics { contentDescription = "この項目を削除" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("×", color = Palette.InkSoft, fontSize = 18.sp)
+                }
             }
         }
         TextButton(onClick = {
             if (block.items.size < 200) onChange(block.copy(items = block.items + CheckItem("")))
         }) {
-            Text("＋ 項目を追加", color = Palette.Accent, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(ActionIconKind.Plus, Palette.Accent)
+                Spacer(Modifier.width(4.dp))
+                Text("項目を追加", color = Palette.Accent, fontSize = 13.sp)
+            }
         }
     }
 }
@@ -374,7 +416,7 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                         }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text("＋", style = MaterialTheme.typography.labelLarge, color = Palette.InkSoft)
+                    Text("＋ タブ", style = MaterialTheme.typography.labelLarge, color = Palette.InkSoft)
                 }
             }
         }
@@ -449,6 +491,22 @@ private fun CardBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
 }
 
 @Composable
+private fun CounterStepButton(icon: ActionIconKind, label: String, onClick: () -> Unit) {
+    // v0.14.0：四角いボタンから、押す場所が分かりやすい丸ボタン（44dp）へ
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Palette.AccentBg)
+            .clickable { onClick() }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        ActionIcon(icon, Palette.Accent)
+    }
+}
+
+@Composable
 private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BlockTextField(
@@ -458,19 +516,19 @@ private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        OutlinedButton(onClick = { onChange(block.copy(count = (block.count - 1).coerceAtLeast(-999))) }) {
-            Text("−", fontSize = 18.sp, color = Palette.Ink)
+        CounterStepButton(ActionIconKind.Minus, "減らす") {
+            onChange(block.copy(count = (block.count - 1).coerceAtLeast(-999)))
         }
         Text(
             "${block.count}",
-            fontSize = 24.sp,
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             color = Palette.Accent,
             textAlign = TextAlign.Center,
             modifier = Modifier.width(64.dp),
         )
-        OutlinedButton(onClick = { onChange(block.copy(count = (block.count + 1).coerceAtMost(9999))) }) {
-            Text("＋", fontSize = 18.sp, color = Palette.Ink)
+        CounterStepButton(ActionIconKind.Plus, "増やす") {
+            onChange(block.copy(count = (block.count + 1).coerceAtMost(9999)))
         }
     }
 }
@@ -497,11 +555,16 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
             TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", fontSize = 20.sp, color = Palette.Accent) }
         }
         Row(Modifier.fillMaxWidth()) {
-            for (dow in listOf("日", "月", "火", "水", "木", "金", "土")) {
+            // v0.14.0：曜日にも色を付ける（日＝橙、土＝紫、その他＝薄インク）
+            listOf("日", "月", "火", "水", "木", "金", "土").forEachIndexed { i, dow ->
                 Text(
                     dow,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Palette.InkSoft,
+                    color = when (i) {
+                        0 -> Palette.Orange
+                        6 -> Palette.Accent
+                        else -> Palette.InkSoft
+                    },
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
                 )
@@ -521,6 +584,7 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                     } else {
                         val date = month.atDay(cell)
                         val isSel = date == selected
+                        val isToday = date == LocalDate.now()
                         Box(
                             Modifier
                                 .weight(1f)
@@ -533,12 +597,23 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                "$cell",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isSel) Palette.CardWhite else Palette.Ink,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                            )
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "$cell",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isSel) Palette.CardWhite else Palette.Ink,
+                                    fontWeight = if (isSel || isToday) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                // v0.14.0：今日には小さい丸印を付けて見つけやすく
+                                if (isToday) {
+                                    Box(
+                                        Modifier
+                                            .size(5.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (isSel) Palette.CardWhite else Palette.Accent),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -575,7 +650,11 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     val cols = rows.maxOfOrNull { it.size } ?: 0
     Column {
         rows.forEachIndexed { r, row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 row.forEachIndexed { c, cell ->
                     Box(
                         Modifier
@@ -596,6 +675,21 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                }
+                // v0.14.0：行ごとの削除（末尾までスクロールしなくても消せる）
+                if (rows.size > 1) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
+                            }
+                            .semantics { contentDescription = "この行を削除" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("×", color = Palette.InkSoft, fontSize = 16.sp)
                     }
                 }
             }
@@ -643,7 +737,11 @@ private fun PlayerBlockEditor(
                 onClick = { onPickPlayerMedia(block.id) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("音声・動画ファイルを選ぶ", color = Palette.Accent)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionIcon(ActionIconKind.File, Palette.Accent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("音声・動画ファイルを選ぶ", color = Palette.Accent)
+                }
             }
             Text(
                 "選んだファイルは添付としてこのメモに保存されます",
@@ -666,7 +764,13 @@ private fun PlayerBlockEditor(
                 else -> OutlinedButton(
                     onClick = { onOpenAttachment(attachment) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("開いて再生する", color = Palette.Accent) }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ActionIcon(ActionIconKind.BlockPlay, Palette.Accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("開いて再生する", color = Palette.Accent)
+                    }
+                }
             }
             TextButton(onClick = { onPickPlayerMedia(block.id) }) {
                 Text("別のファイルに変える", color = Palette.InkSoft, fontSize = 12.5.sp)
