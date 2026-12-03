@@ -70,7 +70,7 @@ class UiInteractionTest {
         assertTrue(store.data.value.memos.isEmpty())
 
         composeRule.onNodeWithText("チェックボックス").performClick()
-        composeRule.onNodeWithText("＋ ブロックを追加").assertIsDisplayed()
+        composeRule.onNodeWithText("ブロックを追加").assertIsDisplayed()
         assertEquals(BlockType.CHECK, store.data.value.memos.single().blocks.single().type)
     }
 

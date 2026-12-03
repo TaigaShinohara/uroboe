@@ -809,7 +809,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.13.0\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.14.0\n\n" +
                         "書いたメモは勝手には消えず、忘却曲線に沿って忘れかけたものが上へ浮かびます。\n\n" +
                         "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「まだやらない」「いつかやればいいへ」（自動浮上なしの保留）「やった」などを選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
@@ -1695,16 +1695,17 @@ fun WriteScreen(
                 val memo = createdMemo
                 if (memo != null) {
                     Spacer(Modifier.height(10.dp))
+                    // v0.14.0（本人指示）：サムネのプレビューはメモの上部（本文のすぐ下）に置く
+                    CoverSettingSection(
+                        memo = memo,
+                        coverEnabled = coverEnabled,
+                        onReroll = { onRerollCover(memo.id) },
+                    )
                     AttachmentEditorList(
                         memo = memo,
                         fileFor = attachmentFile,
                         onOpen = onOpenAttachment,
                         onRemove = { att -> onRemoveAttachment(memo.id, att) },
-                    )
-                    CoverSettingSection(
-                        memo = memo,
-                        coverEnabled = coverEnabled,
-                        onReroll = { onRerollCover(memo.id) },
                     )
                     BlocksSection(
                         memo = memo,
@@ -1747,11 +1748,23 @@ fun WriteScreen(
                         )
                     },
                     modifier = Modifier.weight(1f),
-                ) { Text("写真を追加", color = Palette.Accent) }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ActionIcon(ActionIconKind.Photo, Palette.Accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("写真を追加", color = Palette.Accent)
+                    }
+                }
                 OutlinedButton(
                     onClick = { fileLauncher.launch(arrayOf("*/*")) },
                     modifier = Modifier.weight(1f),
-                ) { Text("ファイルを追加", color = Palette.Accent) }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ActionIcon(ActionIconKind.File, Palette.Accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("ファイルを追加", color = Palette.Accent)
+                    }
+                }
             }
             if (createdMemo == null) {
                 BlockAddButton(
@@ -2050,6 +2063,12 @@ fun EditScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
             ) {
+                // v0.14.0（本人指示）：サムネのプレビューはメモの上部に置く
+                CoverSettingSection(
+                    memo = memo,
+                    coverEnabled = coverEnabled,
+                    onReroll = { onRerollCover(memo.id) },
+                )
                 if (memo.isQuiz) {
                     BasicTextField(
                         value = question,
@@ -2123,11 +2142,6 @@ fun EditScreen(
                     onOpen = onOpenAttachment,
                     onRemove = onRemoveAttachment,
                 )
-                CoverSettingSection(
-                    memo = memo,
-                    coverEnabled = coverEnabled,
-                    onReroll = { onRerollCover(memo.id) },
-                )
                 Row(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2139,11 +2153,23 @@ fun EditScreen(
                             )
                         },
                         modifier = Modifier.weight(1f),
-                    ) { Text("写真を追加", color = Palette.Accent) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ActionIcon(ActionIconKind.Photo, Palette.Accent)
+                            Spacer(Modifier.width(6.dp))
+                            Text("写真を追加", color = Palette.Accent)
+                        }
+                    }
                     OutlinedButton(
                         onClick = { fileLauncher.launch(arrayOf("*/*")) },
                         modifier = Modifier.weight(1f),
-                    ) { Text("ファイルを追加", color = Palette.Accent) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ActionIcon(ActionIconKind.File, Palette.Accent)
+                            Spacer(Modifier.width(6.dp))
+                            Text("ファイルを追加", color = Palette.Accent)
+                        }
+                    }
                 }
                 BlocksSection(
                     memo = memo,
