@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -136,6 +138,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1801,6 +1804,8 @@ private fun DetailActionButton(
                 lineHeight = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                // v0.17.0：2行に割れるときは行の長さを均す（「いつかやればいい／へ」の1字ぶら下がりを防ぐ）
+                style = androidx.compose.material3.LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
                 // 狭い列でも切れないよう2行まで許す
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2163,11 +2168,12 @@ private fun DetailActions(
 ) {
     // v0.16.0（本人指示）：操作ボタンは一列に並べる（アイコン上＋テキスト下）。
     // 以前の2列／拡大文字で1列への切替は、本人の指示で一列固定に置き換えた。
+    // v0.17.0：ラベルが2行になるボタンがあっても、4つの高さをそろえる
     Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 10.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val button = Modifier.weight(1f)
+        val button = Modifier.weight(1f).fillMaxHeight()
         if (memo.lowPriority) {
             DetailActionButton(
                 "そろそろやろうへ戻す", ActionIconKind.Undo, { onToggleLowPriority(false) },
