@@ -4,11 +4,16 @@ name: Record goldens (temporary)
 on:
   pull_request:
 
+permissions:
+  contents: write
+
 jobs:
   record:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,7 +27,10 @@ jobs:
         env:
           CI: "false"
         run: ./gradlew recordRoborazziDebug --tests "app.uroboe.ScreenshotTest" --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: goldens
-          path: app/src/test/screenshots/
+      - name: Commit goldens
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/test/screenshots
+          git diff --cached --quiet || git commit -m "test: ゴールデン画像を再記録（ボタン共通化 v0.17.0）"
+          git push
