@@ -28,7 +28,6 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -263,7 +262,7 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
                 }
             }
         } else {
-            OutlinedButton(
+            UroboeButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
@@ -301,20 +300,20 @@ fun AddActionsRow(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(
+        UroboeButton(
             onClick = onAddPhoto,
             modifier = Modifier.weight(1f).semantics { contentDescription = "写真を追加" },
         ) {
             ActionIcon(ActionIconKind.Photo, Palette.Accent)
         }
-        OutlinedButton(
+        UroboeButton(
             onClick = onAddFile,
             modifier = Modifier.weight(1f).semantics { contentDescription = "ファイルを追加" },
         ) {
             ActionIcon(ActionIconKind.File, Palette.Accent)
         }
         Box(Modifier.weight(1f)) {
-            OutlinedButton(
+            UroboeButton(
                 onClick = { menuOpen = true },
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "ブロックを追加" },
             ) {
@@ -339,7 +338,7 @@ private fun ConfirmBlockRemoval(title: String, onDismiss: () -> Unit, onConfirm:
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text("中に書いた内容も削除されます。") },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("削除する", color = Palette.Orange) } },
+        confirmButton = { UroboeButton(onClick = onConfirm, kind = UroboeButtonKind.Danger) { Text("削除する", fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
     )
 }
@@ -570,8 +569,8 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
                 )
             }
             Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = {
-                val v = input.toDoubleOrNull() ?: return@OutlinedButton
+            UroboeButton(onClick = {
+                val v = input.toDoubleOrNull() ?: return@UroboeButton
                 onChange(block.copy(measureValues = (block.measureValues + v).takeLast(50)))
                 input = ""
             }) {
@@ -698,7 +697,7 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
+                        .background(Palette.AccentBg)
                         .clickable {
                             onChange(block.copy(
                                 tabs = block.tabs + TabItem("タブ${block.tabs.size + 1}"),
@@ -707,7 +706,7 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                         }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
-                    Text("＋ タブ", style = MaterialTheme.typography.labelLarge, color = Palette.InkSoft)
+                    Text("＋ タブ", style = MaterialTheme.typography.labelLarge, color = Palette.Accent)
                 }
             }
         }
@@ -1024,7 +1023,7 @@ private fun PlayerBlockEditor(
         )
         Spacer(Modifier.height(6.dp))
         if (attachment == null) {
-            OutlinedButton(
+            UroboeButton(
                 onClick = { onPickPlayerMedia(block.id) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1052,7 +1051,7 @@ private fun PlayerBlockEditor(
             when {
                 attachment.isAudio && file != null -> AudioPlayerControls(file)
                 attachment.isVideo && file != null -> VideoPlayerView(file)
-                else -> OutlinedButton(
+                else -> UroboeButton(
                     onClick = { onOpenAttachment(attachment) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1138,9 +1137,9 @@ private fun AudioPlayerControls(file: File) {
     }
     val label = if (playing) "一時停止" else "再生"
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(
+        UroboeButton(
             onClick = {
-                val mp = player ?: return@OutlinedButton
+                val mp = player ?: return@UroboeButton
                 runCatching {
                     if (playing) mp.pause() else mp.start()
                     playing = !playing
