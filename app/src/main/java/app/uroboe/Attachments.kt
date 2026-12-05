@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -289,10 +290,10 @@ fun AttachmentEditorList(
             title = { Text("この添付を外しますか？") },
             text = { Text("一覧から外します。ファイルはすぐには消さず、直後なら元に戻せます。") },
             confirmButton = {
-                TextButton(onClick = {
+                UroboeButton(onClick = {
                     pendingRemoval = null
                     onRemove(target)
-                }) { Text("外す", color = Palette.Orange) }
+                }, kind = UroboeButtonKind.Danger) { Text("外す", fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemoval = null }) { Text("やめる") }

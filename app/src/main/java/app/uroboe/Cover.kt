@@ -269,26 +269,6 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = fal
 fun coverApplies(memo: Memo, coverEnabled: Boolean): Boolean =
     coverEnabled && memo.attachments.none { it.isImage || it.isVideo }
 
-/** ヘッダー帯の上に置く小さな丸ボタン（どの模様の上でも読めるよう紙色の地つき）。 */
-@Composable
-private fun HeaderChip(
-    contentDescription: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    Box(
-        Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(Palette.Paper.copy(alpha = if (enabled) 0.94f else 0.6f))
-            .border(1.dp, Palette.Line, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
-        contentAlignment = Alignment.Center,
-    ) { content() }
-}
-
 /**
  * v0.16.0：画面上部のヘッダー帯＝カバーそのもの。
  * 左に「戻る」、右上に「別のデザインにする」（アイコンのみ）と、編集画面では「戻す」。
@@ -313,7 +293,7 @@ fun CoverHeaderBand(
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            HeaderChip(contentDescription = "前の画面に戻る", onClick = onBack) {
+            UroboeChip(contentDescription = "前の画面に戻る", onClick = onBack) {
                 Text("←", fontSize = 20.sp, color = Palette.InkSoft)
             }
             Spacer(Modifier.weight(1f))
@@ -321,7 +301,7 @@ fun CoverHeaderBand(
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Palette.Paper.copy(alpha = if (canUndo) 0.94f else 0.6f))
+                        .background(if (canUndo) Palette.AccentBg else Palette.SomedayCard)
                         .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
                         .clickable(enabled = canUndo, onClick = onUndo)
                         .semantics { contentDescription = "編集を1つ元に戻す" }
@@ -336,7 +316,7 @@ fun CoverHeaderBand(
                 }
                 Spacer(Modifier.width(8.dp))
             }
-            HeaderChip(contentDescription = "別のデザインにする", onClick = onReroll) {
+            UroboeChip(contentDescription = "別のデザインにする", onClick = onReroll) {
                 ActionIcon(ActionIconKind.Refresh, Palette.Accent)
             }
         }

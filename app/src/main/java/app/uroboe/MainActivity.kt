@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -76,7 +78,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
@@ -84,13 +85,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ripple
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
@@ -139,6 +138,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -719,7 +719,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("「やった」で一覧から消しますか？") },
             text = { Text("一覧から消します。直後なら元に戻せます。") },
             confirmButton = {
-                TextButton(onClick = {
+                UroboeButton(onClick = {
                     confirmCompleteId = null
                     if (target != null && store.completeMemo(id, "「やった」で片づけました")) {
                         if (completeClosesDetail) detailId = null
@@ -742,7 +742,8 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("このメモを削除しますか？") },
             text = { Text("一覧から完全に消えます。元に戻せません。") },
             confirmButton = {
-                TextButton(
+                UroboeButton(
+                    kind = UroboeButtonKind.Danger,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (store.deleteNow(id)) {
@@ -754,7 +755,7 @@ fun UroboeApp(store: MemoStore) {
                         confirmDeleteId = null
                     }
                 ) {
-                    Text("削除する", color = Palette.Orange, fontWeight = FontWeight.Bold)
+                    Text("削除する", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -770,12 +771,12 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("データをすべて消しますか？") },
             text = { Text("すべてのメモと記録が完全に消えます。元に戻せません。") },
             confirmButton = {
-                TextButton(onClick = {
+                UroboeButton(kind = UroboeButtonKind.Danger, onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (!store.deleteAll()) fileMessage = "データの削除を保存できませんでした"
                     confirmWipe = false
                 }) {
-                    Text("すべて消す", color = Palette.Orange, fontWeight = FontWeight.Bold)
+                    Text("すべて消す", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -790,7 +791,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text(label) },
             text = { CircularProgressIndicator() },
             confirmButton = {
-                TextButton(onClick = { cancelFileOperation() }) { Text("中止") }
+                UroboeButton(onClick = { cancelFileOperation() }, kind = UroboeButtonKind.Neutral) { Text("中止") }
             },
         )
     }
@@ -798,7 +799,7 @@ fun UroboeApp(store: MemoStore) {
         AlertDialog(
             onDismissRequest = { fileMessage = null },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { fileMessage = null }) { Text("閉じる") } },
+            confirmButton = { UroboeButton(onClick = { fileMessage = null }) { Text("閉じる") } },
         )
     }
 
@@ -818,7 +819,7 @@ fun UroboeApp(store: MemoStore) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showAbout = false }) { Text("閉じる") }
+                UroboeButton(onClick = { showAbout = false }) { Text("閉じる") }
             },
             dismissButton = {
                 // v0.5：「使い方」はヘッダーから移し、ここから開けるようにした
@@ -1767,21 +1768,20 @@ fun WriteScreen(
     }
 }
 
-private enum class DetailButtonKind { Filled, Tonal, Outlined, Danger }
 
 /**
  * 詳細画面の操作ボタン（v0.6.0、v0.10.2 で1行化）。
  * 当初は「押すとどうなるか」の一言キャプションを2段で添えていたが、本人の指摘
  * （2026-11-29「見づらい」）で説明文はボタンから外し、押した後のスナックバーで
  * 伝える形に変更。ボタン内は専用アイコン＋ラベル1行だけにする。
- * 強調は M3 の階層（Filled＝主役／Tonal＝完了／Outlined＝副次／Danger＝削除）に従う。
+ * 強調は塗りの濃さの階層（Primary＝主役／Secondary＝完了／Neutral＝保留／Danger＝削除）に従う。枠だけのボタンは使わない。
  */
 @Composable
 private fun DetailActionButton(
     text: String,
     icon: ActionIconKind,
     onClick: () -> Unit,
-    kind: DetailButtonKind,
+    kind: UroboeButtonKind,
     modifier: Modifier = Modifier,
     hapticType: HapticFeedbackType = HapticFeedbackType.TextHandleMove,
 ) {
@@ -1804,53 +1804,21 @@ private fun DetailActionButton(
                 lineHeight = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                // v0.17.0：2行に割れるときは行の長さを均す（「いつかやればいい／へ」の1字ぶら下がりを防ぐ）
+                style = androidx.compose.material3.LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
                 // 狭い列でも切れないよう2行まで許す
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
-    val padding = PaddingValues(horizontal = 2.dp, vertical = 10.dp)
-    when (kind) {
-        DetailButtonKind.Filled -> Button(
-            onClick = wrappedClick,
-            modifier = modifier,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-            contentPadding = padding,
-        ) { content() }
-        DetailButtonKind.Tonal -> FilledTonalButton(
-            onClick = wrappedClick,
-            modifier = modifier,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-            contentPadding = padding,
-        ) { content() }
-        DetailButtonKind.Outlined -> OutlinedButton(
-            onClick = wrappedClick,
-            modifier = modifier,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-            contentPadding = padding,
-        ) { content() }
-        DetailButtonKind.Danger -> OutlinedButton(
-            onClick = wrappedClick,
-            modifier = modifier,
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error,
-            ),
-            contentPadding = padding,
-        ) { content() }
-    }
+    UroboeButton(
+        onClick = wrappedClick,
+        modifier = modifier,
+        kind = kind,
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
+    ) { content() }
 }
 
 // ---------------- メモを開く（全画面・閲覧と編集・明示的な区切り操作） ----------------
@@ -2091,11 +2059,10 @@ fun EditScreen(
                         visible = !quizAnswerRevealed,
                         exit = if (reduceMotionQuiz) ExitTransition.None else fadeOut(MotionTokens.fastFade()),
                     ) {
-                        OutlinedButton(
+                        UroboeButton(
                             onClick = { quizAnswerRevealed = true },
-                            shape = RoundedCornerShape(999.dp),
                         ) {
-                            Text("タップで答えを表示・編集", color = Palette.Accent, fontSize = 12.5.sp)
+                            Text("タップで答えを表示・編集", fontSize = 12.5.sp)
                         }
                     }
                     AnimatedVisibility(
@@ -2201,32 +2168,33 @@ private fun DetailActions(
 ) {
     // v0.16.0（本人指示）：操作ボタンは一列に並べる（アイコン上＋テキスト下）。
     // 以前の2列／拡大文字で1列への切替は、本人の指示で一列固定に置き換えた。
+    // v0.17.0：ラベルが2行になるボタンがあっても、4つの高さをそろえる
     Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 10.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val button = Modifier.weight(1f)
+        val button = Modifier.weight(1f).fillMaxHeight()
         if (memo.lowPriority) {
             DetailActionButton(
                 "そろそろやろうへ戻す", ActionIconKind.Undo, { onToggleLowPriority(false) },
-                DetailButtonKind.Tonal, button,
+                UroboeButtonKind.Secondary, button,
             )
-            DetailActionButton("削除する", ActionIconKind.Trash, onRequestDelete, DetailButtonKind.Danger, button)
+            DetailActionButton("削除する", ActionIconKind.Trash, onRequestDelete, UroboeButtonKind.Danger, button)
         } else {
             val committed = memo.willDoAt != null
             if (committed) {
-                DetailActionButton("固定を外す", ActionIconKind.Undo, onClearWillDo, DetailButtonKind.Filled, button)
-                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
+                DetailActionButton("固定を外す", ActionIconKind.Undo, onClearWillDo, UroboeButtonKind.Primary, button)
+                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
             } else {
-                DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo, DetailButtonKind.Filled, button)
+                DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo, UroboeButtonKind.Primary, button)
             }
-            DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, DetailButtonKind.Outlined, button)
+            DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, UroboeButtonKind.Neutral, button)
             DetailActionButton(
                 "いつかやればいいへ", ActionIconKind.Bookmark, { onToggleLowPriority(true) },
-                DetailButtonKind.Outlined, button,
+                UroboeButtonKind.Neutral, button,
             )
             if (!committed) {
-                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, DetailButtonKind.Tonal, button, HapticFeedbackType.LongPress)
+                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
             }
         }
     }
@@ -2395,7 +2363,8 @@ fun OnboardingScreen(
             }
             Spacer(Modifier.height(20.dp))
             if (page < pages.lastIndex) {
-                Button(
+                UroboeButton(
+                    kind = UroboeButtonKind.Primary,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         page = (page + 1).coerceAtMost(pages.lastIndex)
@@ -2406,7 +2375,8 @@ fun OnboardingScreen(
                     Text("スキップ", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                Button(
+                UroboeButton(
+                    kind = UroboeButtonKind.Primary,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onDone()
@@ -2428,7 +2398,7 @@ fun OnboardingScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmSkip = false; onDone() }) { Text("わかってはじめる") }
+                UroboeButton(onClick = { confirmSkip = false; onDone() }, kind = UroboeButtonKind.Primary) { Text("わかってはじめる") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmSkip = false }) { Text("もどる") }
