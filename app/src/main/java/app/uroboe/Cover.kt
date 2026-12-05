@@ -7,6 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -285,11 +289,15 @@ fun CoverHeaderBand(
 ) {
     val frozenTitle = androidx.compose.runtime.remember(memo.id) { memo.title }
     val spec = CoverLogic.specFor(memo.id, frozenTitle, memo.coverSeed)
-    Box(Modifier.fillMaxWidth().height(112.dp)) {
+    // v0.17.1：画面は端まで描く（edge-to-edge）ので、帯の絵はステータスバーの裏まで広げ、
+    // 戻る／戻す／別デザインのボタンだけをステータスバーの下に置く（時刻や電池と重ならないように）
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(Modifier.fillMaxWidth().height(112.dp + statusBarTop)) {
         CoverArt(spec, Modifier.matchParentSize(), band = true)
         Row(
             Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
