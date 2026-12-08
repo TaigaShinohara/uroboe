@@ -117,6 +117,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
@@ -215,7 +216,7 @@ class MainActivity : ComponentActivity() {
  * システムのアニメーション倍率が 0 のときは、遷移・段階表示を即時表示に切り替える。
  */
 @Composable
-private fun rememberReduceMotion(): Boolean {
+internal fun rememberReduceMotion(): Boolean {
     val context = LocalContext.current
     return remember {
         runCatching {
@@ -1886,6 +1887,11 @@ fun EditScreen(
     var lastField by remember(memo.id) { mutableStateOf(-1) }
     var lastPushAt by remember(memo.id) { mutableStateOf(0L) }
 
+    // v0.18.0：ヘッダーの出し隠し（本文のスクロールに追随）とメニューの開閉
+    val scrollState = rememberScrollState()
+    val header = rememberHeaderVisibility(scrollState)
+    var menuOpen by rememberSaveable(memo.id) { mutableStateOf(false) }
+
     // v0.9.0：添付ピッカー（写真／ファイル／プレイヤー用メディア）
     var pendingPlayerBlockId by rememberSaveable(memo.id) { mutableStateOf<String?>(null) }
     val photoLauncher = rememberLauncherForActivityResult(
@@ -1964,45 +1970,29 @@ fun EditScreen(
         Column(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding()
         ) {
-            // v0.16.0（本人指示）：カバーがあるメモは、カバーをヘッダー帯として出す
-            // （戻る／戻す／別のデザインにする は帯の上に重ねる）。無いメモは従来の TopAppBar。
-            if (coverApplies(memo, coverEnabled)) {
-                CoverHeaderBand(
-                    memo = memo,
-                    onReroll = { onRerollCover(memo.id) },
-                    onBack = onBack,
-                    canUndo = undoStack.isNotEmpty(),
-                    onUndo = { undo() },
-                )
-            } else {
-            // v0.6.0：戻る／元に戻すは M3 の TopAppBar に集約
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "前の画面に戻る" },
-                    ) { Text("←", fontSize = 22.sp, color = Palette.InkSoft) }
-                },
-                actions = {
-                    TextButton(
-                        onClick = { undo() },
-                        enabled = undoStack.isNotEmpty(),
-                        modifier = Modifier.semantics { contentDescription = "編集を1つ元に戻す" },
-                    ) {
-                        Text(
-                            "↩ 戻す", fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
-                            color = if (undoStack.isNotEmpty()) Palette.Accent else Palette.InkSoft.copy(alpha = 0.45f),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Palette.Paper,
-                    titleContentColor = Palette.Ink,
-                ),
-            )
+            // v0.16.0（本人指示）：カバーがあるメモは、カバーをヘッダー帯として出す。
+            // v0.18.0（本人指示）：ヘッダーには戻る／戻す／メニュー（ハンバーガー）を置き、
+            // 下へスクロールしたら隠れ、上へ戻したらスッと現れる。見切れ対策は Header.kt。
+            HideOnScrollHeader(visible = header.visible) {
+                if (coverApplies(memo, coverEnabled)) {
+                    CoverHeaderBand(
+                        memo = memo,
+                        onReroll = { onRerollCover(memo.id) },
+                        onBack = onBack,
+                        canUndo = undoStack.isNotEmpty(),
+                        onUndo = { undo() },
+                        onMenu = { menuOpen = true },
+                    )
+                } else {
+                    PlainHeaderBar(
+                        onBack = onBack,
+                        onMenu = { menuOpen = true },
+                        canUndo = undoStack.isNotEmpty(),
+                        onUndo = { undo() },
+                    )
+                }
             }
-            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            Column(Modifier.fillMaxSize().nestedScroll(header.connection).padding(horizontal = 20.dp)) {
             // v0.5：状態は1行に統合（日付 ・ 寝かせ具合）。西暦と「作成：」は落とした
             val dueLabel = MemoLogic.dueStatusLabel(memo, now)
             val dueEmphasis = memo.willDoAt != null || MemoLogic.isDueForReview(memo, now)
@@ -2034,7 +2024,7 @@ fun EditScreen(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scrollState),
             ) {
                 // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
                 if (memo.isQuiz) {
@@ -2151,6 +2141,88 @@ fun EditScreen(
                     onRequestDelete = onRequestDelete,
                 )
             }
+            }
+        }
+    }
+    if (menuOpen) {
+        EditMenuSheet(
+            memo = memo,
+            canReroll = coverApplies(memo, coverEnabled),
+            onDismiss = { menuOpen = false },
+            onWillDo = onWillDo,
+            onClearWillDo = onClearWillDo,
+            onDefer = onDefer,
+            onComplete = onComplete,
+            onToggleLowPriority = onToggleLowPriority,
+            onRequestDelete = onRequestDelete,
+            onReroll = { onRerollCover(memo.id) },
+        )
+    }
+}
+
+/**
+ * v0.18.0（本人指示）：開いたメモのメニュー。ホームの長押しメニューと同じ形（ボトムシート）で、
+ * 下の操作ボタンと同じ操作に加えて「別のデザインにする」「削除する」を持つ。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditMenuSheet(
+    memo: Memo,
+    canReroll: Boolean,
+    onDismiss: () -> Unit,
+    onWillDo: () -> Unit,
+    onClearWillDo: () -> Unit,
+    onDefer: () -> Unit,
+    onComplete: () -> Unit,
+    onToggleLowPriority: (Boolean) -> Unit,
+    onRequestDelete: () -> Unit,
+    onReroll: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text(
+                memo.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (!memo.lowPriority) {
+                if (memo.willDoAt == null) {
+                    MenuActionRow("そろそろやる", "いちばん上に固定", ActionIconKind.ToTop, primary = true) {
+                        onDismiss(); onWillDo()
+                    }
+                } else {
+                    MenuActionRow("固定を外す", "浮上の時期はそのまま", ActionIconKind.Undo) {
+                        onDismiss(); onClearWillDo()
+                    }
+                }
+                MenuActionRow("まだやらない", "次の節目まで後まわし", ActionIconKind.Clock) {
+                    onDismiss(); onDefer()
+                }
+                MenuActionRow("いつかやればいいへ", "自動浮上なしで保留", ActionIconKind.Bookmark) {
+                    onDismiss(); onToggleLowPriority(true)
+                }
+                MenuActionRow("やった", "一覧から消える", ActionIconKind.CheckCircle, hapticType = HapticFeedbackType.LongPress) {
+                    onDismiss(); onComplete()
+                }
+            } else {
+                MenuActionRow("そろそろやろうへ戻す", "先頭に戻って浮上を待つ", ActionIconKind.Undo, primary = true) {
+                    onDismiss(); onToggleLowPriority(false)
+                }
+            }
+            if (canReroll) {
+                // 画面にとどまる操作なので、メニューだけ閉じる
+                MenuActionRow("別のデザインにする", "表紙の色と模様を変える", ActionIconKind.Refresh) {
+                    onDismiss(); onReroll()
+                }
+            }
+            MenuActionRow("削除する", "完全削除・戻せない", ActionIconKind.Trash, danger = true) {
+                onDismiss(); onRequestDelete()
             }
         }
     }
