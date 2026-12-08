@@ -170,10 +170,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = androidx.activity.SystemBarStyle.light(
+            statusBarStyle = androidx.activity.SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
             ),
-            navigationBarStyle = androidx.activity.SystemBarStyle.light(
+            navigationBarStyle = androidx.activity.SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
             ),
         )
@@ -1003,7 +1003,7 @@ private fun ExpressiveActionGroup(
                 Text(
                     primaryLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = Palette.OnAccent,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1127,7 +1127,7 @@ private fun ReunionCard(
                 Text(
                     "きょうの再会",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = Palette.OnAccent,
                 )
             }
         }

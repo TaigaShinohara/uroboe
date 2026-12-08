@@ -45,7 +45,7 @@ enum class UroboeButtonKind {
 fun uroboeButtonColors(kind: UroboeButtonKind): ButtonColors = when (kind) {
     UroboeButtonKind.Primary -> ButtonDefaults.buttonColors(
         containerColor = Palette.Accent,
-        contentColor = androidx.compose.ui.graphics.Color.White,
+        contentColor = Palette.OnAccent,
         disabledContainerColor = Palette.Line,
         disabledContentColor = Palette.Outline,
     )
