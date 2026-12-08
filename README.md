@@ -7,7 +7,7 @@
 
 - 仕様：[docs/SPEC.md](docs/SPEC.md)
 - アート方針：[docs/ART_DIRECTION.md](docs/ART_DIRECTION.md) / UIカタログ：[docs/UI_CATALOG.md](docs/UI_CATALOG.md)
-- 技術：Kotlin + Jetpack Compose。保存は端末内ファイル（JSON）。外部通信なし、権限要求なし。
+- 技術：Kotlin + Jetpack Compose。保存は端末内ファイル（JSON）。外部通信なし。権限要求は、任意の「夕方のお知らせ」をオンにしたときの通知許可だけ。
 - ビルドには JDK 17、Gradle 8.9、Android SDK 36 と Build Tools 35.0.0 を使用します。ローカルでは `JAVA_HOME` と `ANDROID_HOME` を設定し、`./build.sh assembleDebug lintDebug` を実行します。Gradle が PATH にない場合は `UROBOE_GRADLE` に実行ファイルのパスを指定できます。画面テストは `./verify-ui.sh` で実行します。
 - バージョンは **0.13.0**（versionCode 38）、applicationId は `app.uroboe` です。Gradle Wrapper はリポジトリに含まれます（`./gradlew`）。
 - 「その他」から添付を含むZIPを書き出せます。「データを復元する」はバックアップから未登録のメモを追加します。従来のJSONも、参照する添付がない場合は取り込めます。
