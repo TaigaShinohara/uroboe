@@ -439,6 +439,10 @@ fun UroboeApp(store: MemoStore) {
     // v0.6.0：画面遷移は M3 モーション（フェード＋わずかな横スライド）でつなぐ
     // v0.7.1（U-4）：「動きを減らす」設定時は即時表示に切り替える
     val reduceMotion = rememberReduceMotion()
+    // v0.19.0：検索（開いている間だけ有効。閉じると元の並びに戻る）
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searching = searchOpen && searchQuery.isNotBlank()
     val screenKey = when {
         showOnboarding -> 0
         writeOpen -> 1
@@ -455,7 +459,45 @@ fun UroboeApp(store: MemoStore) {
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
                     TopAppBar(
-                        title = { Text("うろぼえ", style = MaterialTheme.typography.headlineSmall) },
+                        title = {
+                            if (searchOpen) {
+                                val searchFocus = remember { FocusRequester() }
+                                LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it.take(100) },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Ink),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                                    decorationBox = { inner ->
+                                        Box(contentAlignment = Alignment.CenterStart) {
+                                            if (searchQuery.isEmpty()) {
+                                                Text("メモをさがす", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            inner()
+                                        }
+                                    },
+                                )
+                            } else {
+                                Text("うろぼえ", style = MaterialTheme.typography.headlineSmall)
+                            }
+                        },
+                        actions = {
+                            // v0.19.0：検索。分類やタグは作らず、探すときだけ開く小さな入口
+                            if (data.memos.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (searchOpen) { searchQuery = "" }
+                                    searchOpen = !searchOpen
+                                }) {
+                                    Text(if (searchOpen) "とじる" else "検索", color = Palette.Accent)
+                                }
+                            }
+                        },
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Palette.Paper,
                             titleContentColor = Palette.Ink,
@@ -481,7 +523,9 @@ fun UroboeApp(store: MemoStore) {
                         data = data,
                         now = now,
                         saveFailed = lastSaveFailed,
-                        reunion = reunion,
+                        // 検索中は再会カードと長押しのヒントを出さない（結果だけを見せる）
+                        reunion = if (searching) null else reunion,
+                        searchQuery = if (searching) searchQuery else "",
                         attachmentFile = { att -> store.attachmentFile(att) },
                         onReunionRestart = { memo ->
                             store.restartCurve(memo.id)
@@ -492,7 +536,7 @@ fun UroboeApp(store: MemoStore) {
                             store.dismissReunion(MemoLogic.reunionDismissKey(memo, now))
                         },
                         onOpenDetail = { detailId = it },
-                        showLongPressHint = showLongPressHint,
+                        showLongPressHint = showLongPressHint && !searching,
                         onLongPressUsed = {
                             prefs.edit().putBoolean("long_press_used", true).apply()
                             showLongPressHint = false
@@ -1281,17 +1325,23 @@ fun SingleScreen(
     // v0.19.0：夕方のお知らせ（初期値オフ）
     reminderEnabled: Boolean = false,
     onToggleReminder: () -> Unit = {},
+    // v0.19.0：検索語（空なら通常表示）
+    searchQuery: String = "",
 ) {
-    val activeMemos = remember(data.memos, now) { MemoLogic.sortActiveByForgettingCurve(data.memos, now) }
+    val searching = searchQuery.isNotBlank()
+    val shownMemos = remember(data.memos, searchQuery) {
+        if (searching) data.memos.filter { MemoLogic.matchesQuery(it, searchQuery) } else data.memos
+    }
+    val activeMemos = remember(shownMemos, now) { MemoLogic.sortActiveByForgettingCurve(shownMemos, now) }
     // v0.7.3：再会カードに出ているメモはグリッド側に二重表示しない（その日の顔はカード側が担う）
     val gridActiveMemos = remember(activeMemos, reunion) {
         if (reunion != null) activeMemos.filter { it.id != reunion.memo.id } else activeMemos
     }
     val highlightedDueIds = remember(gridActiveMemos, now) { MemoLogic.highlightedDueIds(gridActiveMemos, now) }
-    val somedayMemos = remember(data.memos) { MemoLogic.sortSomeday(data.memos) }
+    val somedayMemos = remember(shownMemos) { MemoLogic.sortSomeday(shownMemos) }
     // v0.19.0：下段が増えても上段を押し流さないよう、最初は新しい保留から一定数だけ出す（件数は見出しに常時出る）
     var somedayExpanded by remember { mutableStateOf(false) }
-    val somedayVisible = if (somedayExpanded || somedayMemos.size <= SOMEDAY_COLLAPSED_COUNT + 2) somedayMemos
+    val somedayVisible = if (somedayExpanded || searching || somedayMemos.size <= SOMEDAY_COLLAPSED_COUNT + 2) somedayMemos
         else somedayMemos.take(SOMEDAY_COLLAPSED_COUNT)
     // v0.6.2：スワイプは誤操作が多いという本人の声で廃止し、長押しメニューに置き換えた
     var menuMemo by remember { mutableStateOf<Memo?>(null) }
@@ -1379,7 +1429,7 @@ fun SingleScreen(
                 if (reunion == null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            "いま上段にあるメモはありません。右下の「メモを書く」で追加するか、下段から戻せます。",
+                            if (searching) "「${searchQuery.trim()}」に合うメモは、ここにはありません。" else "いま上段にあるメモはありません。右下の「メモを書く」で追加するか、下段から戻せます。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 10.dp),

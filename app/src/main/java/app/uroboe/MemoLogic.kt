@@ -238,6 +238,38 @@ object MemoLogic {
         return elapsed / currentIntervalMs(memo).toDouble()
     }
 
+    /**
+     * v0.19.0：検索。空白で区切った語がすべて含まれるメモに合う（大文字小文字・全角半角の英数は区別しない）。
+     * 対象は 本文・質問・答え・添付のファイル名・ブロックの文字（見出し・本文・チェック項目・タブ・表のセル）。
+     * 検索は「探す」ための小さな入口で、並び順や浮上には一切影響しない（分類・タグは作らない方針のまま）。
+     */
+    fun matchesQuery(memo: Memo, query: String): Boolean {
+        val tokens = normalizeForSearch(query).split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val haystack = normalizeForSearch(searchableText(memo))
+        return tokens.all { haystack.contains(it) }
+    }
+
+    private fun normalizeForSearch(text: String): String =
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+            .lowercase()
+            .replace('\u3000', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun searchableText(memo: Memo): String = buildList {
+        add(memo.body)
+        memo.question?.let { add(it) }
+        memo.answer?.let { add(it) }
+        memo.attachments.forEach { add(it.fileName) }
+        memo.blocks.forEach { b ->
+            add(b.title); add(b.text)
+            b.items.forEach { add(it.text) }
+            b.tabs.forEach { add(it.title); add(it.text) }
+            b.cells.forEach { row -> row.forEach { add(it) } }
+        }
+    }.joinToString(" ")
+
     /** 忘却曲線の節目に到達し、「忘れかけ」として上へ浮かぶべき状態か。 */
     fun isDueForReview(memo: Memo, now: Long): Boolean =
         !memo.lowPriority && forgettingRatio(memo, now) >= 1.0
