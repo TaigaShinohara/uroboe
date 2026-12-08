@@ -170,10 +170,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = androidx.activity.SystemBarStyle.light(
+            statusBarStyle = androidx.activity.SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
             ),
-            navigationBarStyle = androidx.activity.SystemBarStyle.light(
+            navigationBarStyle = androidx.activity.SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
             ),
         )
@@ -1003,7 +1003,7 @@ private fun ExpressiveActionGroup(
                 Text(
                     primaryLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = Palette.OnAccent,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1127,7 +1127,7 @@ private fun ReunionCard(
                 Text(
                     "きょうの再会",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = Palette.OnAccent,
                 )
             }
         }
@@ -1166,6 +1166,9 @@ private fun ReunionCard(
         )
     }
 }
+
+/** 下段「いつかやればいい」を畳んだときに見せる件数。 */
+private const val SOMEDAY_COLLAPSED_COUNT = 6
 
 // ---------------- 単一画面（全件一覧：上段＝忘却曲線順、下段＝いつかやればいい） ----------------
 
@@ -1254,6 +1257,10 @@ fun SingleScreen(
     }
     val highlightedDueIds = remember(gridActiveMemos, now) { MemoLogic.highlightedDueIds(gridActiveMemos, now) }
     val somedayMemos = remember(data.memos) { MemoLogic.sortSomeday(data.memos) }
+    // v0.19.0：下段が増えても上段を押し流さないよう、最初は新しい保留から一定数だけ出す（件数は見出しに常時出る）
+    var somedayExpanded by remember { mutableStateOf(false) }
+    val somedayVisible = if (somedayExpanded || somedayMemos.size <= SOMEDAY_COLLAPSED_COUNT + 2) somedayMemos
+        else somedayMemos.take(SOMEDAY_COLLAPSED_COUNT)
     // v0.6.2：スワイプは誤操作が多いという本人の声で廃止し、長押しメニューに置き換えた
     var menuMemo by remember { mutableStateOf<Memo?>(null) }
     val haptic = LocalHapticFeedback.current
@@ -1441,7 +1448,7 @@ fun SingleScreen(
                         color = Palette.InkSoft,
                     )
                 }
-                items(somedayMemos, key = { "someday_${it.id}" }) { memo ->
+                items(somedayVisible, key = { "someday_${it.id}" }) { memo ->
                     MemoCardShell(
                         onClick = { openDetail(memo) },
                         onLongClick = { openMenu(memo) },
@@ -1496,6 +1503,17 @@ fun SingleScreen(
                             // v0.9.0：添付プレビューとブロック要約
                             HomeAttachmentPreview(memo, attachmentFile, coverEnabled)
                             BlockSummaryChips(memo)
+                    }
+                }
+                if (somedayVisible.size < somedayMemos.size || somedayExpanded) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        TextButton(onClick = { somedayExpanded = !somedayExpanded }) {
+                            Text(
+                                if (somedayExpanded) "たたむ" else "すべて見る（残り${somedayMemos.size - somedayVisible.size}件）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Palette.Accent,
+                            )
+                        }
                     }
                 }
             }
@@ -1678,7 +1696,7 @@ fun WriteScreen(
                 BasicTextField(
                     value = body,
                     onValueChange = { raw ->
-                        val text = raw.take(1000)
+                        val text = raw.take(MAX_BODY_CHARS)
                         body = text
                         // v0.7.2（S-5）：保存する文字列と画面に出ている文字列を一致させる（trim は空判定にだけ使う）
                         val id = createdId
@@ -1736,7 +1754,7 @@ fun WriteScreen(
             // v0.7.0：残り字数の注意は、ふわっと出入りさせる（v0.7.1 U-4：減速設定時は即時）
             val reduceMotionNote = rememberReduceMotion()
             AnimatedVisibility(
-                visible = body.length >= 900,
+                visible = body.length >= MAX_BODY_CHARS_WARN,
                 enter = if (reduceMotionNote) EnterTransition.None
                     else fadeIn(MotionTokens.fastFade()) + expandVertically(MotionTokens.snappy()),
                 exit = if (reduceMotionNote) ExitTransition.None
@@ -1744,7 +1762,7 @@ fun WriteScreen(
             ) {
                 Text(
                     // v0.7.2（L-3）：上限到達は黙って切り捨てず、その旨を表示する
-                    if (body.length >= 1000) "上限の1000字です" else "あと${1000 - body.length}字まで書けます",
+                    if (body.length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - body.length}字まで書けます",
                     fontSize = 12.5.sp, color = Palette.InkSoft,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -1825,14 +1843,14 @@ private fun DetailActionButton(
 // ---------------- メモを開く（全画面・閲覧と編集・明示的な区切り操作） ----------------
 
 /**
- * v0.7.2（L-3 残件）：編集画面でも、1000字の上限が近い・達したことを無言にせず知らせる。
- * 書く画面の注記と同じ文面・出し方（900字から表示）。
+ * v0.7.2（L-3 残件）：編集画面でも、文字数の上限が近い・達したことを無言にせず知らせる。
+ * 書く画面の注記と同じ文面・出し方（上限の100字手前から表示）。
  */
 @Composable
 private fun CharLimitNote(length: Int) {
-    if (length >= 900) {
+    if (length >= MAX_BODY_CHARS_WARN) {
         Text(
-            if (length >= 1000) "上限の1000字です" else "あと${1000 - length}字まで書けます",
+            if (length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - length}字まで書けます",
             fontSize = 12.5.sp, color = Palette.InkSoft,
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -2030,7 +2048,7 @@ fun EditScreen(
                 if (memo.isQuiz) {
                     BasicTextField(
                         value = question,
-                        onValueChange = { val v = it.take(1000); if (v != question) { pushHistory(1); question = v; persist(body, v, answer) } },
+                        onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != question) { pushHistory(1); question = v; persist(body, v, answer) } },
                         textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, fontWeight = FontWeight.Bold, lineHeight = 27.sp),
                         cursorBrush = SolidColor(Palette.Accent),
                         modifier = Modifier.fillMaxWidth(),
@@ -2062,7 +2080,7 @@ fun EditScreen(
                     ) {
                         BasicTextField(
                             value = answer,
-                            onValueChange = { val v = it.take(1000); if (v != answer) { pushHistory(2); answer = v; persist(body, question, v) } },
+                            onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != answer) { pushHistory(2); answer = v; persist(body, question, v) } },
                             textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 26.sp),
                             cursorBrush = SolidColor(Palette.Accent),
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 160.dp),
@@ -2078,7 +2096,7 @@ fun EditScreen(
                 } else {
                     BasicTextField(
                         value = body,
-                        onValueChange = { val v = it.take(1000); if (v != body) { pushHistory(0); body = v; persist(v, question, answer) } },
+                        onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != body) { pushHistory(0); body = v; persist(v, question, answer) } },
                         textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 27.sp),
                         cursorBrush = SolidColor(Palette.Accent),
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 200.dp),

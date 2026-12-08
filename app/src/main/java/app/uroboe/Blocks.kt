@@ -100,8 +100,9 @@ fun BlockSummaryChips(memo: Memo) {
     }
 }
 
-private val blockFieldStyle = TextStyle(fontSize = 15.sp, color = Palette.Ink, lineHeight = 22.sp)
-private val blockHintColor = Palette.InkSoft
+// v0.19.0：ダークモードで色が固定されないよう、読む時点の Palette を引く getter にする
+private val blockFieldStyle get() = TextStyle(fontSize = 15.sp, color = Palette.Ink, lineHeight = 22.sp)
+private val blockHintColor get() = Palette.InkSoft
 
 @Composable
 private fun BlockTextField(

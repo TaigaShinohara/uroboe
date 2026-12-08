@@ -4,6 +4,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** 1メモの本文（質問・答えも同じ）の最大文字数。v0.19.0：1000→3000（長めに書いて止まらないように）。 */
+const val MAX_BODY_CHARS = 3000
+
+/** 上限の何字手前から残り字数を出すか。 */
+const val MAX_BODY_CHARS_WARN = MAX_BODY_CHARS - 100
+
 /** v0.9.0：メモへの添付ファイル。実体は端末内の attachments フォルダにコピーして保持する。 */
 data class Attachment(
     /** 添付ごとの一意ID（英数字のみ）。実ファイル名の元になる。 */
