@@ -24,6 +24,8 @@ enum class ActionIconKind {
     Photo, File, Plus, Minus, Refresh,
     BlockCheck, BlockToggle, BlockTabs, BlockCard, BlockCounter, BlockCalendar, BlockGrid, BlockPlay,
     BlockProgress, BlockStar, BlockMeasure,
+    // v0.18.0：ヘッダーのメニュー（ハンバーガー）
+    Menu,
 }
 
 @Composable
@@ -97,6 +99,11 @@ fun ActionIcon(kind: ActionIconKind, color: Color, modifier: Modifier = Modifier
             }
             ActionIconKind.Minus -> {
                 line(p(5f, 12f), p(19f, 12f))
+            }
+            ActionIconKind.Menu -> {
+                line(p(4.5f, 7f), p(19.5f, 7f))
+                line(p(4.5f, 12f), p(19.5f, 12f))
+                line(p(4.5f, 17f), p(19.5f, 17f))
             }
             ActionIconKind.Refresh -> {
                 drawArc(

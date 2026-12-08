@@ -275,7 +275,9 @@ fun coverApplies(memo: Memo, coverEnabled: Boolean): Boolean =
 
 /**
  * v0.16.0：画面上部のヘッダー帯＝カバーそのもの。
- * 左に「戻る」、右上に「別のデザインにする」（アイコンのみ）と、編集画面では「戻す」。
+ * 左に「戻る」、右に「戻す」（編集画面のみ）と、メニュー（[onMenu]）または「別のデザインにする」。
+ * v0.18.0：編集画面では右端をメニュー（ハンバーガー）にし、「別のデザインにする」はそのメニューへ移した。
+ * 書く画面は [onMenu] を渡さず、従来どおり「別のデザインにする」を右端に置く。
  * v0.14.0 の固定ルールは維持：タイトルは開いた時点のもので固定し、
  * 入力中は変わらない（coverSeed の変更だけその場で反映）。
  */
@@ -286,18 +288,19 @@ fun CoverHeaderBand(
     onBack: () -> Unit,
     canUndo: Boolean = false,
     onUndo: (() -> Unit)? = null,
+    onMenu: (() -> Unit)? = null,
 ) {
     val frozenTitle = androidx.compose.runtime.remember(memo.id) { memo.title }
     val spec = CoverLogic.specFor(memo.id, frozenTitle, memo.coverSeed)
     // v0.17.1：画面は端まで描く（edge-to-edge）ので、帯の絵はステータスバーの裏まで広げ、
-    // 戻る／戻す／別デザインのボタンだけをステータスバーの下に置く（時刻や電池と重ならないように）
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(Modifier.fillMaxWidth().height(112.dp + statusBarTop)) {
+    // ボタンの行だけをステータスバー（と切り欠き）の下に置く（時刻や電池と重ならないように）
+    val topInset = headerTopInset()
+    Box(Modifier.fillMaxWidth().height(112.dp + topInset)) {
         CoverArt(spec, Modifier.matchParentSize(), band = true)
         Row(
             Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .padding(top = topInset)
                 .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Top,
         ) {
@@ -306,26 +309,15 @@ fun CoverHeaderBand(
             }
             Spacer(Modifier.weight(1f))
             if (onUndo != null) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (canUndo) Palette.AccentBg else Palette.SomedayCard)
-                        .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
-                        .clickable(enabled = canUndo, onClick = onUndo)
-                        .semantics { contentDescription = "編集を1つ元に戻す" }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                ) {
-                    Text(
-                        "↩ 戻す",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (canUndo) Palette.Accent else Palette.InkSoft.copy(alpha = 0.45f),
-                    )
-                }
+                HeaderUndoButton(canUndo, onUndo)
                 Spacer(Modifier.width(8.dp))
             }
-            UroboeChip(contentDescription = "別のデザインにする", onClick = onReroll) {
-                ActionIcon(ActionIconKind.Refresh, Palette.Accent)
+            if (onMenu != null) {
+                HeaderMenuButton(onMenu)
+            } else {
+                UroboeChip(contentDescription = "別のデザインにする", onClick = onReroll) {
+                    ActionIcon(ActionIconKind.Refresh, Palette.Accent)
+                }
             }
         }
     }

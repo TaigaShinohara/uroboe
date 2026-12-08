@@ -319,4 +319,34 @@ class UiInteractionTest {
         assertEquals("元の本文", currentMemo.body)
         composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsNotEnabled()
     }
+
+    // v0.18.0：開いたメモのヘッダーにメニューがあり、各種操作に配線されている
+    @Test
+    fun edit_menuButtonOpensSheetAndRunsActions() {
+        var deleteRequested = 0
+        var rerolled = 0
+        composeRule.setContent {
+            UroboeTheme {
+                EditScreen(
+                    memo = TestFixtures.dueMemo(),
+                    now = TestFixtures.NOW,
+                    onBack = {},
+                    onEdit = { _, _, _ -> },
+                    onWillDo = {},
+                    onDefer = {},
+                    onComplete = {},
+                    onToggleLowPriority = {},
+                    onRequestDelete = { deleteRequested++ },
+                    onRerollCover = { rerolled++ },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("前の画面に戻る").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("メニューを開く").performClick()
+        composeRule.onNodeWithText("別のデザインにする").performClick()
+        assertEquals(1, rerolled)
+        composeRule.onNodeWithContentDescription("メニューを開く").performClick()
+        composeRule.onNodeWithText("削除する").performClick()
+        assertEquals(1, deleteRequested)
+    }
 }
