@@ -1,7 +1,10 @@
 package app.uroboe
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -179,6 +182,7 @@ class MainActivity : ComponentActivity() {
         )
         val store = MemoStoreHolder.get(applicationContext)
         storeRef = store
+        Reminder.schedule(applicationContext) // オンのときだけ張り直す（オフなら何もしない）
         setContent {
             UroboeTheme {
                 // v0.8.0（M3 Expressive 試行②）：起動ローディング。
@@ -238,6 +242,29 @@ fun UroboeApp(store: MemoStore) {
     val prefs = remember { context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE) }
     val data by store.data.collectAsState()
     val coverEnabled by store.coverEnabled.collectAsState()
+    // v0.19.0：夕方のお知らせ。オンにする瞬間にだけ通知の許可を尋ねる（拒否されたらオンにしない）
+    var reminderOn by remember { mutableStateOf(Reminder.isEnabled(context)) }
+    val reminderPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            Reminder.setEnabled(context, true); reminderOn = true
+            store.postNotice("夕方のお知らせをオンにしました（忘れかけがある日だけ、1日1回まで）")
+        } else {
+            store.postNotice("通知が許可されなかったため、オンにしませんでした")
+        }
+    }
+    val toggleReminder = {
+        if (reminderOn) {
+            Reminder.setEnabled(context, false); reminderOn = false
+            store.postNotice("夕方のお知らせをオフにしました")
+        } else if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        } else {
+            Reminder.setEnabled(context, true); reminderOn = true
+            store.postNotice("夕方のお知らせをオンにしました（忘れかけがある日だけ、1日1回まで）")
+        }
+    }
     val notice by store.notice.collectAsState()
     val lastSaveFailed by store.lastSaveFailed.collectAsState()
     var now by remember { mutableStateOf(store.effectiveNow()) }
@@ -508,6 +535,8 @@ fun UroboeApp(store: MemoStore) {
                         onAbout = { showAbout = true },
                         coverEnabled = coverEnabled,
                         onToggleCover = { store.setCoverEnabled(!coverEnabled) },
+                        reminderEnabled = reminderOn,
+                        onToggleReminder = { toggleReminder() },
                         onExport = {
                             runCatching { exportLauncher.launch("uroboe-backup.zip") }
                                 .onFailure { fileMessage = "保存先を開けませんでした" }
@@ -1249,6 +1278,9 @@ fun SingleScreen(
     // v0.10.1：自動カバーの全体オン/オフ
     coverEnabled: Boolean = true,
     onToggleCover: () -> Unit = {},
+    // v0.19.0：夕方のお知らせ（初期値オフ）
+    reminderEnabled: Boolean = false,
+    onToggleReminder: () -> Unit = {},
 ) {
     val activeMemos = remember(data.memos, now) { MemoLogic.sortActiveByForgettingCurve(data.memos, now) }
     // v0.7.3：再会カードに出ているメモはグリッド側に二重表示しない（その日の顔はカード側が担う）
@@ -1536,6 +1568,10 @@ fun SingleScreen(
                     DropdownMenuItem(
                         text = { Text(if (coverEnabled) "自動カバー：オン（タップでオフ）" else "自動カバー：オフ（タップでオン）") },
                         onClick = { menuOpen = false; onToggleCover() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (reminderEnabled) "夕方のお知らせ：オン（タップでオフ）" else "夕方のお知らせ：オフ（タップでオン）") },
+                        onClick = { menuOpen = false; onToggleReminder() },
                     )
                     DropdownMenuItem(
                         text = { Text("このアプリについて") },
