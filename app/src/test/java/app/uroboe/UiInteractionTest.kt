@@ -265,7 +265,7 @@ class UiInteractionTest {
                 )
             }
         }
-        // v0.18.0：浮かんでいる「いつかやる」は、長押しメニューの「普通のメモへ」で忘却曲線から外せる
+        // v0.20.0：浮かんでいる「いつかやる」は、長押しメニューの「普通のメモへ」で忘却曲線から外せる
         composeRule.onNodeWithText("確定申告の領収書をまとめる")
             .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.onNodeWithText("普通のメモへ").performClick()
@@ -289,7 +289,7 @@ class UiInteractionTest {
                 )
             }
         }
-        // v0.18.0：普通のメモは長押しメニューの「いつかやるへ」で忘却曲線に乗せる
+        // v0.20.0：普通のメモは長押しメニューの「いつかやるへ」で忘却曲線に乗せる
         composeRule.onNodeWithText("いつか行きたい温泉リストを作る")
             .performSemanticsAction(SemanticsActions.OnLongClick)
         composeRule.onNodeWithText("いつかやるへ").performClick()
@@ -371,5 +371,35 @@ class UiInteractionTest {
         composeRule.onNodeWithContentDescription("編集を1つ元に戻す").performClick()
         assertEquals("元の本文", currentMemo.body)
         composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsNotEnabled()
+    }
+
+    // v0.18.0：開いたメモのヘッダーにメニューがあり、各種操作に配線されている
+    @Test
+    fun edit_menuButtonOpensSheetAndRunsActions() {
+        var deleteRequested = 0
+        var rerolled = 0
+        composeRule.setContent {
+            UroboeTheme {
+                EditScreen(
+                    memo = TestFixtures.dueMemo(),
+                    now = TestFixtures.NOW,
+                    onBack = {},
+                    onEdit = { _, _, _ -> },
+                    onWillDo = {},
+                    onDefer = {},
+                    onComplete = {},
+                    onToggleLowPriority = {},
+                    onRequestDelete = { deleteRequested++ },
+                    onRerollCover = { rerolled++ },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("前の画面に戻る").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("メニューを開く").performClick()
+        composeRule.onNodeWithText("別のデザインにする").performClick()
+        assertEquals(1, rerolled)
+        composeRule.onNodeWithContentDescription("メニューを開く").performClick()
+        composeRule.onNodeWithText("削除する").performClick()
+        assertEquals(1, deleteRequested)
     }
 }

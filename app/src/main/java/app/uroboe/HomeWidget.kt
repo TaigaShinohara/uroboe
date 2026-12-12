@@ -42,7 +42,7 @@ class HomeWidget : AppWidgetProvider() {
         }
 
         internal fun headlineFor(memos: List<Memo>, now: Long): String {
-            // v0.18.0：ホームの上と同じ順（浮かんでいる「いつかやる」→ 新しい普通のメモ → 箱の先頭）
+            // v0.20.0：ホームの上と同じ順（浮かんでいる「いつかやる」→ 新しい普通のメモ → 箱の先頭）
             val sorted = MemoLogic.sortActiveByForgettingCurve(memos, now)
             val top = MemoLogic.surfacedSomeday(sorted, now).firstOrNull()
                 ?: MemoLogic.sortNormal(memos).firstOrNull()

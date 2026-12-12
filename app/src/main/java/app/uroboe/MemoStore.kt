@@ -87,7 +87,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
     private val _dismissedKeys = MutableStateFlow<Set<String>>(emptySet())
     val dismissedKeys: StateFlow<Set<String>> = _dismissedKeys
 
-    /** v0.18.0：「いつかやる？」の提案に最後に答えた日（yyyy-MM-dd）。1日1回までにする。 */
+    /** v0.20.0：「いつかやる？」の提案に最後に答えた日（yyyy-MM-dd）。1日1回までにする。 */
     private var somedayPromptDayValue: String? = null
     private val _somedayPromptDay = MutableStateFlow<String?>(null)
     val somedayPromptDay: StateFlow<String?> = _somedayPromptDay
@@ -423,7 +423,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             answer = answer,
             createdAt = now,
             updatedAt = now,
-            // v0.18.0：書いたメモは普通のメモ（新しい順）。「いつかやる」に入れたものだけが忘却曲線に乗る
+            // v0.20.0：書いたメモは普通のメモ（新しい順）。「いつかやる」に入れたものだけが忘却曲線に乗る
             lowPriority = true,
             lowPriorityAt = now,
             reviewStage = 0,
@@ -507,7 +507,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
     }
 
     /**
-     * v0.18.0：「いつかやる？」の提案に答える。[accept] なら「いつかやる」に入れる。
+     * v0.20.0：「いつかやる？」の提案に答える。[accept] なら「いつかやる」に入れる。
      * どちらでも、そのメモには二度聞かず、今日はもう聞かない。
      */
     @Synchronized

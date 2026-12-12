@@ -364,7 +364,7 @@ class MemoLogicTest {
         assertEquals("-3.75", MemoLogic.formatMeasure(-3.75))
     }
 
-    // ---- v0.18.0：普通のメモ／いつかやる ----
+    // ---- v0.20.0：普通のメモ／いつかやる ----
 
     @Test
     fun surfacedSomedayKeepsDeclaredAndCapsDueAtThree() {

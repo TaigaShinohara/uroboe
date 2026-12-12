@@ -100,7 +100,7 @@ class ScreenshotTest {
         assertNodeHealthy("そろそろやろう")
         assertNodeHealthy("Devinの契約をどうするか決める")
         assertNodeHealthy("いつか行きたい温泉リストを作る")
-        // v0.18.0：普通のメモ（新しい順）と、いつかやるの箱
+        // v0.20.0：普通のメモ（新しい順）と、いつかやるの箱
         assertNodeHealthy("メモ")
         assertNodeHealthy("いつかやる（忘れかけたら上へ）")
     }
@@ -133,7 +133,7 @@ class ScreenshotTest {
 
     @Test
     fun home_withSomedayPrompt() {
-        // v0.18.0：普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く
+        // v0.20.0：普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く
         val prompt = TestFixtures.somedayMemo()
         composeRule.setContent {
             AppShell {

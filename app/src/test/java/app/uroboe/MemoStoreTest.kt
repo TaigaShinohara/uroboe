@@ -149,7 +149,7 @@ class MemoStoreTest {
     fun statusUndoPreservesCoverChangedAfterTheOriginalAction() {
         val store = MemoStore(tmpDir.newFolder())
         val memo = store.addMemo("cover")
-        store.setLowPriority(memo.id, false) // v0.18.0：書いたメモは普通のメモなので、先に「いつかやる」へ
+        store.setLowPriority(memo.id, false) // v0.20.0：書いたメモは普通のメモなので、先に「いつかやる」へ
         val boxed = store.data.value.memos.single()
         store.setLowPriority(memo.id, true)
         store.postNotice("保留", "元に戻す", boxed)
@@ -231,7 +231,7 @@ class MemoStoreTest {
         val store = MemoStore(dir)
         val t0 = 1_700_000_000_000L
         val memo = store.addMemo("再会したメモ", now = t0)
-        store.setLowPriority(memo.id, false, now = t0) // v0.18.0：再会は「いつかやる」のメモが対象
+        store.setLowPriority(memo.id, false, now = t0) // v0.20.0：再会は「いつかやる」のメモが対象
         store.deferToNextStage(memo.id, now = t0 + 2 * 3_600_000L)
         assertEquals(1, store.data.value.memos.first().reviewStage)
 
@@ -778,7 +778,7 @@ class MemoStoreTest {
         assertEquals("領収書.pdf", memo.title)
     }
 
-    // ---- v0.18.0 ----
+    // ---- v0.20.0 ----
 
     @Test
     fun newMemoStartsAsNormalMemoNewestFirst() {

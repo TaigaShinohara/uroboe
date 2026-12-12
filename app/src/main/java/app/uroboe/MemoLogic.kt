@@ -4,6 +4,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** 1メモの本文（質問・答えも同じ）の最大文字数。v0.19.0：1000→3000（長めに書いて止まらないように）。 */
+const val MAX_BODY_CHARS = 3000
+
+/** 上限の何字手前から残り字数を出すか。 */
+const val MAX_BODY_CHARS_WARN = MAX_BODY_CHARS - 100
+
 /** v0.9.0：メモへの添付ファイル。実体は端末内の attachments フォルダにコピーして保持する。 */
 data class Attachment(
     /** 添付ごとの一意ID（英数字のみ）。実ファイル名の元になる。 */
@@ -88,7 +94,7 @@ data class MemoBlock(
 
 /**
  * メモのデータモデル。
- * v0.18.0：書いたメモは「普通のメモ」（lowPriority = true・新しい順）として並ぶ。
+ * v0.20.0：書いたメモは「普通のメモ」（lowPriority = true・新しい順）として並ぶ。
  * 「いつかやる」に入れたメモ（lowPriority = false）だけが忘却曲線に乗り、
  * 忘れかけた頃に上部の「そろそろやろう」へ浮かぶ。
  * フィールド名は旧版（上段＝忘却曲線／下段＝自動浮上なし）のまま使い、保存形式は変えない。
@@ -125,10 +131,10 @@ data class Memo(
      * 作成時のローカル日付を残す。古いメモには無く、そのときは作成時刻を今のタイムゾーンで読む。
      */
     val createdLocalDate: String? = null,
-    /** v0.18.0：「いつかやる？」の提案に一度答えたか（同じメモには二度聞かない）。 */
+    /** v0.20.0：「いつかやる？」の提案に一度答えたか（同じメモには二度聞かない）。 */
     val somedayPromptDone: Boolean = false,
 ) {
-    /** v0.18.0：「いつかやる」に入っている（忘却曲線に乗っている）か。 */
+    /** v0.20.0：「いつかやる」に入っている（忘却曲線に乗っている）か。 */
     val isSomeday: Boolean get() = !lowPriority
     val isQuiz: Boolean get() = !question.isNullOrBlank() || !answer.isNullOrBlank()
     /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */
@@ -172,12 +178,12 @@ object MemoLogic {
     const val MAX_DUE_HIGHLIGHTS = 3
 
     /**
-     * v0.18.0：上部「そろそろやろう」に浮かべる、忘れかけた「いつかやる」メモの最大件数。
+     * v0.20.0：上部「そろそろやろう」に浮かべる、忘れかけた「いつかやる」メモの最大件数。
      * 普通のメモアプリとしての一覧を押し下げないよう、宣言中（そろそろやる）以外はここまでにする。
      */
     const val MAX_SURFACED = 3
 
-    /** v0.18.0：普通のメモがこの期間そのままなら「いつかやる？」と1件だけ聞く。 */
+    /** v0.20.0：普通のメモがこの期間そのままなら「いつかやる？」と1件だけ聞く。 */
     const val SOMEDAY_PROMPT_AFTER_MS = 7 * DAY_MS
 
     /** v0.9.0：添付の上限（1メモあたり件数／1ファイルのバイト数）。 */
@@ -246,6 +252,38 @@ object MemoLogic {
         val elapsed = (now - memo.lastReviewedAt).coerceAtLeast(0L).toDouble()
         return elapsed / currentIntervalMs(memo).toDouble()
     }
+
+    /**
+     * v0.19.0：検索。空白で区切った語がすべて含まれるメモに合う（大文字小文字・全角半角の英数は区別しない）。
+     * 対象は 本文・質問・答え・添付のファイル名・ブロックの文字（見出し・本文・チェック項目・タブ・表のセル）。
+     * 検索は「探す」ための小さな入口で、並び順や浮上には一切影響しない（分類・タグは作らない方針のまま）。
+     */
+    fun matchesQuery(memo: Memo, query: String): Boolean {
+        val tokens = normalizeForSearch(query).split(' ').filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val haystack = normalizeForSearch(searchableText(memo))
+        return tokens.all { haystack.contains(it) }
+    }
+
+    private fun normalizeForSearch(text: String): String =
+        java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+            .lowercase()
+            .replace('\u3000', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun searchableText(memo: Memo): String = buildList {
+        add(memo.body)
+        memo.question?.let { add(it) }
+        memo.answer?.let { add(it) }
+        memo.attachments.forEach { add(it.fileName) }
+        memo.blocks.forEach { b ->
+            add(b.title); add(b.text)
+            b.items.forEach { add(it.text) }
+            b.tabs.forEach { add(it.title); add(it.text) }
+            b.cells.forEach { row -> row.forEach { add(it) } }
+        }
+    }.joinToString(" ")
 
     /** 忘却曲線の節目に到達し、「忘れかけ」として上へ浮かぶべき状態か。 */
     fun isDueForReview(memo: Memo, now: Long): Boolean =
@@ -421,7 +459,7 @@ object MemoLogic {
         )
 
     /**
-     * v0.18.0：上部「そろそろやろう」に浮かべるメモ（忘却曲線順）。
+     * v0.20.0：上部「そろそろやろう」に浮かべるメモ（忘却曲線順）。
      * 「そろそろやる」宣言中はすべて、忘れかけ（節目到達）は [MAX_SURFACED] 件まで。
      * 入れた直後（15分）のメモは浮かべず、「いつかやる」の先頭に置く。
      */
@@ -434,7 +472,7 @@ object MemoLogic {
     }
 
     /**
-     * v0.18.0：「いつかやる？」と聞く普通のメモを1件選ぶ（無ければ null）。
+     * v0.20.0：「いつかやる？」と聞く普通のメモを1件選ぶ（無ければ null）。
      * - 普通のメモになってから、そして最後に手を入れてから [SOMEDAY_PROMPT_AFTER_MS] 以上たったもの
      * - 一度答えたメモには二度聞かない。1日に答えるのは1回まで（[answeredToday] なら出さない）
      * - 候補が複数なら、いちばん新しいもの（まだ気持ちが残っていそうなもの）
@@ -449,7 +487,7 @@ object MemoLogic {
             .maxWithOrNull(compareBy<Memo> { it.lowPriorityAt ?: it.createdAt }.thenBy { it.id })
     }
 
-    /** v0.18.0：普通のメモのカードに出す経過（◯日前に書いた／◯日前に戻した）。 */
+    /** v0.20.0：普通のメモのカードに出す経過（◯日前に書いた／◯日前に戻した）。 */
     fun normalElapsedLabel(memo: Memo, now: Long): String {
         val at = memo.lowPriorityAt
         val (from, verb) = if (at != null && at - memo.createdAt > MINUTE_MS) at to "戻した" else memo.createdAt to "書いた"
