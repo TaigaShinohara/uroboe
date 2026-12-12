@@ -92,7 +92,7 @@ class MemoLogicTest {
         val lowNew = memo(id = 3L, createdAt = t0, lowPriority = true, lowPriorityAt = t0 + 2 * hour)
 
         assertEquals(listOf(1L), MemoLogic.sortActiveByForgettingCurve(listOf(active, lowOld, lowNew), t0 + 3 * hour).map { it.id })
-        assertEquals(listOf(3L, 2L), MemoLogic.sortSomeday(listOf(active, lowOld, lowNew)).map { it.id })
+        assertEquals(listOf(3L, 2L), MemoLogic.sortNormal(listOf(active, lowOld, lowNew)).map { it.id })
     }
 
     @Test
@@ -125,11 +125,11 @@ class MemoLogicTest {
     @Test
     fun moveToSomedayAndBackToActiveRestoresFresh() {
         val m = memo(createdAt = t0, reviewStage = 3, enteredActiveAt = 0L)
-        val someday = MemoLogic.moveToSomeday(m, t0 + day)
+        val someday = MemoLogic.toNormalMemo(m, t0 + day)
         assertTrue(someday.lowPriority)
         assertEquals(t0 + day, someday.lowPriorityAt)
 
-        val restored = MemoLogic.moveToActive(someday, t0 + 2 * day)
+        val restored = MemoLogic.toSomedayBox(someday, t0 + 2 * day)
         assertFalse(restored.lowPriority)
         assertNull(restored.lowPriorityAt)
         assertEquals(0, restored.reviewStage)
@@ -220,7 +220,7 @@ class MemoLogicTest {
     @Test
     fun moveToActiveClearsWillDoPin() {
         val pinned = memo(createdAt = t0, reviewStage = 4, enteredActiveAt = 0L).copy(willDoAt = t0 + hour)
-        val restarted = MemoLogic.moveToActive(pinned, t0 + 2 * day)
+        val restarted = MemoLogic.toSomedayBox(pinned, t0 + 2 * day)
         assertNull(restarted.willDoAt)
         assertEquals(0, restarted.reviewStage)
         assertEquals(t0 + 2 * day, restarted.lastReviewedAt)
@@ -362,5 +362,62 @@ class MemoLogicTest {
         assertEquals("68.5", MemoLogic.formatMeasure(68.5))
         assertEquals("0.25", MemoLogic.formatMeasure(0.25))
         assertEquals("-3.75", MemoLogic.formatMeasure(-3.75))
+    }
+
+    // ---- v0.18.0：普通のメモ／いつかやる ----
+
+    @Test
+    fun surfacedSomedayKeepsDeclaredAndCapsDueAtThree() {
+        val now = t0 + 10 * day
+        val declared = memo(id = 1L, createdAt = t0).copy(willDoAt = t0 + day)
+        val dues = (2L..6L).map { memo(id = it, createdAt = t0 + it * hour) }
+        val waiting = memo(id = 7L, createdAt = now - 2 * hour, reviewStage = 1)
+        val fresh = memo(id = 8L, createdAt = now - 5 * min)
+        val normal = memo(id = 9L, createdAt = t0, lowPriority = true, lowPriorityAt = t0)
+        val sorted = MemoLogic.sortActiveByForgettingCurve(dues + listOf(declared, waiting, fresh, normal), now)
+
+        val surfaced = MemoLogic.surfacedSomeday(sorted, now)
+
+        assertEquals(1L, surfaced.first().id)
+        assertEquals(1 + MemoLogic.MAX_SURFACED, surfaced.size)
+        assertTrue(surfaced.drop(1).all { MemoLogic.isDueForReview(it, now) })
+        // 入れた直後・次の節目待ち・普通のメモは浮かばない
+        assertFalse(surfaced.any { it.id in setOf(7L, 8L, 9L) })
+    }
+
+    @Test
+    fun somedayPromptAsksOnlyAboutAWeekOldUntouchedNormalMemo() {
+        val now = t0 + 30 * day
+        val fresh = memo(id = 1L, createdAt = now - 2 * day, lowPriority = true, lowPriorityAt = now - 2 * day)
+        val old = memo(id = 2L, createdAt = now - 20 * day, lowPriority = true, lowPriorityAt = now - 20 * day)
+        val newerOld = memo(id = 3L, createdAt = now - 8 * day, lowPriority = true, lowPriorityAt = now - 8 * day)
+        val answered = newerOld.copy(id = 4L, lowPriorityAt = now - 7 * day - hour, somedayPromptDone = true)
+        val edited = old.copy(id = 5L, updatedAt = now - day)
+        val someday = memo(id = 6L, createdAt = now - 20 * day)
+
+        val all = listOf(fresh, old, newerOld, answered, edited, someday)
+        assertEquals(3L, MemoLogic.somedayPromptCandidate(all, now, answeredToday = false)?.id)
+        assertNull(MemoLogic.somedayPromptCandidate(all, now, answeredToday = true))
+        assertNull(MemoLogic.somedayPromptCandidate(listOf(fresh, edited, someday), now, answeredToday = false))
+    }
+
+    @Test
+    fun movingToSomedayBoxMarksPromptAnswered() {
+        val normal = memo(id = 1L, lowPriority = true, lowPriorityAt = t0)
+        val boxed = MemoLogic.toSomedayBox(normal, t0 + day)
+        assertTrue(boxed.isSomeday)
+        assertTrue(boxed.somedayPromptDone)
+        assertTrue(MemoLogic.isFresh(boxed, t0 + day + min))
+        val back = MemoLogic.toNormalMemo(boxed, t0 + 2 * day)
+        assertFalse(back.isSomeday)
+        assertNull(MemoLogic.dueStatusLabel(back, t0 + 3 * day))
+    }
+
+    @Test
+    fun normalElapsedLabelNamesItsStartingPoint() {
+        val written = memo(createdAt = t0, lowPriority = true, lowPriorityAt = t0)
+        assertEquals("3日前に書いた", MemoLogic.normalElapsedLabel(written, t0 + 3 * day))
+        val returned = written.copy(lowPriorityAt = t0 + day)
+        assertEquals("2日前に戻した", MemoLogic.normalElapsedLabel(returned, t0 + 3 * day))
     }
 }

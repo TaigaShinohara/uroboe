@@ -89,8 +89,8 @@ class ScreenshotTest {
                     data = StoreData(TestFixtures.sampleMemos()),
                     now = TestFixtures.NOW,
                     saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
@@ -100,6 +100,9 @@ class ScreenshotTest {
         assertNodeHealthy("そろそろやろう")
         assertNodeHealthy("Devinの契約をどうするか決める")
         assertNodeHealthy("いつか行きたい温泉リストを作る")
+        // v0.18.0：普通のメモ（新しい順）と、いつかやるの箱
+        assertNodeHealthy("メモ")
+        assertNodeHealthy("いつかやる（忘れかけたら上へ）")
     }
 
     @Test
@@ -113,8 +116,8 @@ class ScreenshotTest {
                     saveFailed = false,
                     reunion = MemoLogic.Reunion(reunionMemo, MemoLogic.ReunionKind.DAYS_100),
                     onReunionRestart = {}, onReunionDismiss = {},
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
@@ -124,8 +127,32 @@ class ScreenshotTest {
         assertNodeHealthy("きょうの再会")
         assertNodeHealthy("確定申告の控えを机の引き出しにしまう")
         assertNodeHealthy("100日前のきみが書いたメモだよ。おかえり。")
-        assertNodeHealthy("そろそろやろうに戻す")
+        assertNodeHealthy("いつかやるに入れ直す")
         assertNodeHealthy("とじる")
+    }
+
+    @Test
+    fun home_withSomedayPrompt() {
+        // v0.18.0：普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く
+        val prompt = TestFixtures.somedayMemo()
+        composeRule.setContent {
+            AppShell {
+                SingleScreen(
+                    data = StoreData(TestFixtures.sampleMemos()),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    somedayPrompt = prompt,
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                    onWipe = {}, onAbout = {}, onExport = {},
+                )
+            }
+        }
+        capture("home_with_someday_prompt")
+        assertNodeHealthy("いつかやる？")
+        assertNodeHealthy("いつかやるへ")
+        assertNodeHealthy("このまま")
     }
 
     @Test
@@ -136,8 +163,8 @@ class ScreenshotTest {
                     data = StoreData(emptyList()),
                     now = TestFixtures.NOW,
                     saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
@@ -241,9 +268,9 @@ class ScreenshotTest {
                     ) {
                         MenuActionRow("そろそろやる", "いちばん上に固定", ActionIconKind.ToTop, primary = true) {}
                         MenuActionRow("まだやらない", "次の節目まで後まわし", ActionIconKind.Clock) {}
-                        MenuActionRow("いつかやればいいへ", "自動浮上なしで保留", ActionIconKind.Bookmark) {}
+                        MenuActionRow("普通のメモへ", "もう上には浮かばない", ActionIconKind.Undo) {}
                         MenuActionRow("やった", "一覧から消える", ActionIconKind.CheckCircle) {}
-                        MenuActionRow("そろそろやろうへ戻す", "先頭に戻って浮上を待つ", ActionIconKind.Undo, primary = true) {}
+                        MenuActionRow("いつかやるへ", "忘れかけた頃に上へ浮かぶ", ActionIconKind.Bookmark, primary = true) {}
                         MenuActionRow("削除する", "完全削除・戻せない", ActionIconKind.Trash, danger = true) {}
                     }
                 }
@@ -252,7 +279,8 @@ class ScreenshotTest {
         capture("menu_rows")
         assertNodeHealthy("いちばん上に固定")
         assertNodeHealthy("次の節目まで後まわし")
-        assertNodeHealthy("自動浮上なしで保留")
+        assertNodeHealthy("もう上には浮かばない")
+        assertNodeHealthy("忘れかけた頃に上へ浮かぶ")
         assertNodeHealthy("一覧から消える")
     }
 
@@ -295,8 +323,8 @@ class ScreenshotTest {
                     now = TestFixtures.NOW,
                     saveFailed = false,
                     attachmentFile = { att -> if (att.isImage) pngFile else null },
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
@@ -410,7 +438,7 @@ class ScreenshotTest {
         capture("edit_largefont")
         // v0.16.0（本人指示で一列レイアウトに変更）：1行固定の旧契約は置き換え、
         // 「2行までで収まり、省略（…）で切れていないこと」を新しい契約とする
-        for (label in listOf("そろそろやる", "まだやらない", "いつかやればいいへ", "やった")) {
+        for (label in listOf("そろそろやる", "まだやらない", "普通のメモへ", "やった")) {
             assertNodeHealthy(label)
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(label, useUnmergedTree = true)
