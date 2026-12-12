@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
@@ -152,9 +153,12 @@ fun HeaderUndoButton(canUndo: Boolean, onUndo: () -> Unit) {
             .semantics { contentDescription = "編集を1つ元に戻す" }
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
+        // v0.20.1：ヘッダーの部品は固定寸法なので、拡大は1.3倍で止める（隣のボタンに迫らないように）
+        val density = LocalDensity.current
         Text(
             "↩ 戻す",
-            fontSize = 12.5.sp,
+            fontSize = 12.5.sp * (density.fontScale.coerceAtMost(1.3f) / density.fontScale),
+            lineHeight = 26.sp * (density.fontScale.coerceAtMost(1.3f) / density.fontScale),
             fontWeight = FontWeight.Bold,
             color = if (canUndo) Palette.Accent else Palette.InkSoft.copy(alpha = 0.45f),
         )

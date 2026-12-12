@@ -26,7 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,8 +83,8 @@ object CoverLogic {
         return ((x and Long.MAX_VALUE) % n).toInt()
     }
 
-    fun specFor(id: Long, title: String, coverSeed: Int = 0): CoverSpec {
-        val seed = title.hashCode().toLong() * 31L + id * 2654435761L +
+    fun specFor(id: Long, title: String, coverSeed: Int = 0, coverKey: Int? = null): CoverSpec {
+        val seed = (coverKey ?: title.hashCode()).toLong() * 31L + id * 2654435761L +
             coverSeed.toLong() * 974634211L
         val glyph = title.firstOrNull { it.isLetterOrDigit() }?.toString() ?: "✎"
         return CoverSpec(
@@ -97,7 +99,7 @@ object CoverLogic {
 
 @Composable
 fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
-    CoverArt(CoverLogic.specFor(memo.id, memo.title, memo.coverSeed), modifier)
+    CoverArt(CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey), modifier)
 }
 
 /** v0.14.0：仕様（spec）を直接渡す版。編集画面のプレビューはタイトルを固定して使う。 */
@@ -105,8 +107,9 @@ fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
 @Composable
 fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = false) {
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
-    val bg = Color(bgArgb.toInt())
-    val ink = Color(inkArgb.toInt())
+    // v0.20.1：暗い画面では地を沈め、模様と頭文字を淡い色にする（明るい帯は時刻や電池の白文字を消す）
+    val bg = if (Palette.dark) lerp(Color(inkArgb.toInt()), Color.Black, 0.65f) else Color(bgArgb.toInt())
+    val ink = if (Palette.dark) Color(bgArgb.toInt()) else Color(inkArgb.toInt())
     val patternColor = ink.copy(alpha = 0.30f)
     val scale = when (spec.scaleVariant) {
         0 -> 0.75f
@@ -114,7 +117,8 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = fal
         else -> 1.0f
     }
     Box(
-        if (band) modifier.background(bg)
+        // v0.20.1：帯の外へ模様がはみ出して本文に重ならないよう切り抜く
+        if (band) modifier.clipToBounds().background(bg)
         else modifier
             .fillMaxWidth()
             .height(84.dp)
@@ -278,8 +282,7 @@ fun coverApplies(memo: Memo, coverEnabled: Boolean): Boolean =
  * 左に「戻る」、右に「戻す」（編集画面のみ）と、メニュー（[onMenu]）または「別のデザインにする」。
  * v0.18.0：編集画面では右端をメニュー（ハンバーガー）にし、「別のデザインにする」はそのメニューへ移した。
  * 書く画面は [onMenu] を渡さず、従来どおり「別のデザインにする」を右端に置く。
- * v0.14.0 の固定ルールは維持：タイトルは開いた時点のもので固定し、
- * 入力中は変わらない（coverSeed の変更だけその場で反映）。
+ * 入力中も色と模様は変わらない（coverSeed の変更だけその場で反映）。
  */
 @Composable
 fun CoverHeaderBand(
@@ -290,8 +293,8 @@ fun CoverHeaderBand(
     onUndo: (() -> Unit)? = null,
     onMenu: (() -> Unit)? = null,
 ) {
-    val frozenTitle = androidx.compose.runtime.remember(memo.id) { memo.title }
-    val spec = CoverLogic.specFor(memo.id, frozenTitle, memo.coverSeed)
+    // v0.20.1：色と模様は coverKey で固定し、頭文字は一覧と同じく今の題名から取る
+    val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey)
     // v0.17.1：画面は端まで描く（edge-to-edge）ので、帯の絵はステータスバーの裏まで広げ、
     // ボタンの行だけをステータスバー（と切り欠き）の下に置く（時刻や電池と重ならないように）
     val topInset = headerTopInset()
