@@ -94,8 +94,10 @@ data class MemoBlock(
 
 /**
  * メモのデータモデル。
- * メモは自動消滅せず、通常は上段（「そろそろやろう」・忘却曲線順）、
- * 優先度を下げたものだけが下段（「いつかやればいい」）に並ぶ。
+ * v0.20.0：書いたメモは「普通のメモ」（lowPriority = true・新しい順）として並ぶ。
+ * 「いつかやる」に入れたメモ（lowPriority = false）だけが忘却曲線に乗り、
+ * 忘れかけた頃に上部の「そろそろやろう」へ浮かぶ。
+ * フィールド名は旧版（上段＝忘却曲線／下段＝自動浮上なし）のまま使い、保存形式は変えない。
  */
 data class Memo(
     val id: Long,
@@ -104,9 +106,9 @@ data class Memo(
     val answer: String? = null,
     val createdAt: Long,
     val updatedAt: Long = createdAt,
-    /** true のとき「いつかやればいい」（下段）に配置する。 */
+    /** true のとき「普通のメモ」（忘却曲線に乗らない）。false のとき「いつかやる」。 */
     val lowPriority: Boolean = false,
-    /** 下段へ下げた時刻（epoch ms）。下段の並び順に使う。 */
+    /** 普通のメモになった時刻（書いた時刻、または戻した時刻）。普通のメモの並び順に使う。 */
     val lowPriorityAt: Long? = null,
     /** 忘却曲線の現在ステージ（0..6：1時間→1日→3日→7日→14日→30日→60日）。 */
     val reviewStage: Int = 0,
@@ -129,7 +131,11 @@ data class Memo(
      * 作成時のローカル日付を残す。古いメモには無く、そのときは作成時刻を今のタイムゾーンで読む。
      */
     val createdLocalDate: String? = null,
+    /** v0.20.0：「いつかやる？」の提案に一度答えたか（同じメモには二度聞かない）。 */
+    val somedayPromptDone: Boolean = false,
 ) {
+    /** v0.20.0：「いつかやる」に入っている（忘却曲線に乗っている）か。 */
+    val isSomeday: Boolean get() = !lowPriority
     val isQuiz: Boolean get() = !question.isNullOrBlank() || !answer.isNullOrBlank()
     /** 一覧で見せる題名（質問か本文の最初の空でない行）。本文が空なら添付名→ブロック名の順で補う。 */
     val title: String
@@ -170,6 +176,15 @@ object MemoLogic {
 
     /** 上段で「忘れかけ」ピンクピルを付ける最大件数（画面のピンク氾濫を防ぐ）。 */
     const val MAX_DUE_HIGHLIGHTS = 3
+
+    /**
+     * v0.20.0：上部「そろそろやろう」に浮かべる、忘れかけた「いつかやる」メモの最大件数。
+     * 普通のメモアプリとしての一覧を押し下げないよう、宣言中（そろそろやる）以外はここまでにする。
+     */
+    const val MAX_SURFACED = 3
+
+    /** v0.20.0：普通のメモがこの期間そのままなら「いつかやる？」と1件だけ聞く。 */
+    const val SOMEDAY_PROMPT_AFTER_MS = 7 * DAY_MS
 
     /** v0.9.0：添付の上限（1メモあたり件数／1ファイルのバイト数）。 */
     const val MAX_ATTACHMENTS = 10
@@ -345,7 +360,7 @@ object MemoLogic {
 
     /**
      * 詳細画面に出す「寝かせ具合」の一言（v0.4.3）。
-     * 下段では null（自動浮上がないので出さない）。
+     * 普通のメモでは null（忘却曲線に乗っていないので出さない）。
      */
     fun dueStatusLabel(memo: Memo, now: Long): String? {
         if (memo.lowPriority) return null
@@ -366,8 +381,8 @@ object MemoLogic {
         }
     }
 
-    /** 下段（「いつかやればいい」）の並び順：新しく下げた順。 */
-    fun sortSomeday(memos: List<Memo>): List<Memo> =
+    /** 普通のメモの並び順：新しい順（書いた時刻、または普通のメモに戻した時刻）。 */
+    fun sortNormal(memos: List<Memo>): List<Memo> =
         memos.filter { it.lowPriority }
             .sortedWith(
                 compareByDescending<Memo> { it.lowPriorityAt ?: it.updatedAt }
@@ -401,8 +416,8 @@ object MemoLogic {
         }
     }
 
-    /** スワイプ等で「いつかやればいい（下段）」へ下げる。 */
-    fun moveToSomeday(memo: Memo, now: Long): Memo =
+    /** 「いつかやる」から普通のメモへ戻す。忘却曲線から外れ、普通のメモの先頭に並ぶ。 */
+    fun toNormalMemo(memo: Memo, now: Long): Memo =
         memo.copy(
             lowPriority = true,
             lowPriorityAt = now,
@@ -430,8 +445,8 @@ object MemoLogic {
         else -> "${ms / DAY_MS}日"
     }
 
-    /** 下段から「そろそろやろう（上段）」へ戻す。固定は外し、ステージと計測起点を初期化する。 */
-    fun moveToActive(memo: Memo, now: Long): Memo =
+    /** 「いつかやる」に入れる（普通のメモから／再会から）。固定は外し、ステージと計測起点を初期化する。 */
+    fun toSomedayBox(memo: Memo, now: Long): Memo =
         memo.copy(
             lowPriority = false,
             lowPriorityAt = null,
@@ -439,8 +454,46 @@ object MemoLogic {
             lastReviewedAt = now,
             enteredActiveAt = now,
             willDoAt = null,
+            somedayPromptDone = true,
             updatedAt = now,
         )
+
+    /**
+     * v0.20.0：上部「そろそろやろう」に浮かべるメモ（忘却曲線順）。
+     * 「そろそろやる」宣言中はすべて、忘れかけ（節目到達）は [MAX_SURFACED] 件まで。
+     * 入れた直後（15分）のメモは浮かべず、「いつかやる」の先頭に置く。
+     */
+    fun surfacedSomeday(sortedSomeday: List<Memo>, now: Long): List<Memo> {
+        val declared = sortedSomeday.filter { it.willDoAt != null }
+        val due = sortedSomeday
+            .filter { it.willDoAt == null && !isFresh(it, now) && isDueForReview(it, now) }
+            .take(MAX_SURFACED)
+        return declared + due
+    }
+
+    /**
+     * v0.20.0：「いつかやる？」と聞く普通のメモを1件選ぶ（無ければ null）。
+     * - 普通のメモになってから、そして最後に手を入れてから [SOMEDAY_PROMPT_AFTER_MS] 以上たったもの
+     * - 一度答えたメモには二度聞かない。1日に答えるのは1回まで（[answeredToday] なら出さない）
+     * - 候補が複数なら、いちばん新しいもの（まだ気持ちが残っていそうなもの）
+     */
+    fun somedayPromptCandidate(memos: List<Memo>, now: Long, answeredToday: Boolean): Memo? {
+        if (answeredToday) return null
+        return memos
+            .asSequence()
+            .filter { it.lowPriority && !it.somedayPromptDone }
+            .filter { now - (it.lowPriorityAt ?: it.createdAt) >= SOMEDAY_PROMPT_AFTER_MS }
+            .filter { now - it.updatedAt >= SOMEDAY_PROMPT_AFTER_MS }
+            .maxWithOrNull(compareBy<Memo> { it.lowPriorityAt ?: it.createdAt }.thenBy { it.id })
+    }
+
+    /** v0.20.0：普通のメモのカードに出す経過（◯日前に書いた／◯日前に戻した）。 */
+    fun normalElapsedLabel(memo: Memo, now: Long): String {
+        val at = memo.lowPriorityAt
+        val (from, verb) = if (at != null && at - memo.createdAt > MINUTE_MS) at to "戻した" else memo.createdAt to "書いた"
+        val elapsed = elapsedLabel(from, now)
+        return if (elapsed == "たった今") "たった今$verb" else "${elapsed}に$verb"
+    }
 
     // ---- v0.7.3：「きょうの再会」（暦が供給する、もう1つの開く理由） ----
 
@@ -468,7 +521,7 @@ object MemoLogic {
 
     /**
      * 今日、暦の節目（書いてから100日／半年／○年目の同じ日）を迎えたメモを最大1件選ぶ。
-     * - 対象は上段のメモだけ。下段（自動浮上なし）は約束どおり対象にしない。
+     * - 対象は「いつかやる」のメモだけ。普通のメモ（旧・自動浮上なしの下段）は対象にしない。
      * - 節目が重なったら強い節目を優先し、同種なら古いメモを優先する。
      * - 節目は「その日だけ」当たる。翌日には自然に消え、残って責めることはしない（共通思想③④）。
      */

@@ -87,6 +87,11 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
     private val _dismissedKeys = MutableStateFlow<Set<String>>(emptySet())
     val dismissedKeys: StateFlow<Set<String>> = _dismissedKeys
 
+    /** v0.20.0：「いつかやる？」の提案に最後に答えた日（yyyy-MM-dd）。1日1回までにする。 */
+    private var somedayPromptDayValue: String? = null
+    private val _somedayPromptDay = MutableStateFlow<String?>(null)
+    val somedayPromptDay: StateFlow<String?> = _somedayPromptDay
+
     /** v0.10.1：自動カバーの全体オン/オフ（root に永続化）。 */
     private var coverEnabledFlag: Boolean = true
 
@@ -418,11 +423,12 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             answer = answer,
             createdAt = now,
             updatedAt = now,
-            lowPriority = false,
-            lowPriorityAt = null,
+            // v0.20.0：書いたメモは普通のメモ（新しい順）。「いつかやる」に入れたものだけが忘却曲線に乗る
+            lowPriority = true,
+            lowPriorityAt = now,
             reviewStage = 0,
             lastReviewedAt = now,
-            enteredActiveAt = now,
+            enteredActiveAt = 0L,
             reunions = 0,
             blocks = blocks,
             createdLocalDate = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString(),
@@ -479,8 +485,8 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         advanceClockGuard(now)
         update(
             {
-                if (lowPriority) MemoLogic.moveToSomeday(it, now)
-                else MemoLogic.moveToActive(it, now)
+                if (lowPriority) MemoLogic.toNormalMemo(it, now)
+                else MemoLogic.toSomedayBox(it, now)
             },
             id,
             allowAsync = true,
@@ -497,7 +503,26 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
     @Synchronized
     fun restartCurve(id: Long, now: Long = effectiveNow()) {
         advanceClockGuard(now)
-        update({ MemoLogic.moveToActive(it, now) }, id, allowAsync = true)
+        update({ MemoLogic.toSomedayBox(it, now) }, id, allowAsync = true)
+    }
+
+    /**
+     * v0.20.0：「いつかやる？」の提案に答える。[accept] なら「いつかやる」に入れる。
+     * どちらでも、そのメモには二度聞かず、今日はもう聞かない。
+     */
+    @Synchronized
+    fun answerSomedayPrompt(id: Long, accept: Boolean, now: Long = effectiveNow()) {
+        advanceClockGuard(now)
+        somedayPromptDayValue = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        _somedayPromptDay.value = somedayPromptDayValue
+        update(
+            {
+                val answered = it.copy(somedayPromptDone = true)
+                if (accept) MemoLogic.toSomedayBox(answered, now) else answered
+            },
+            id,
+            allowAsync = true,
+        )
     }
 
     /** 「そろそろやる」の固定だけを外す。忘却曲線の段階はそのまま。 */
@@ -587,6 +612,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                 enteredActiveAt = memo.enteredActiveAt,
                 willDoAt = memo.willDoAt,
                 reunions = memo.reunions,
+                somedayPromptDone = memo.somedayPromptDone,
             )
             _data.value.memos.map { if (it.id == memo.id) merged else it }
         } else {
@@ -672,6 +698,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         if (!wipe) storedDismissedKeys.forEach { dismissedKeys.put(it) }
         root.put("reunionDismissedKeys", dismissedKeys)
         root.put("coverEnabled", coverEnabledFlag)
+        root.put("somedayPromptDay", somedayPromptDayValue.takeUnless { wipe } ?: JSONObject.NULL)
         val arr = JSONArray()
         for (m in snapshot.memos) {
             val o = JSONObject()
@@ -708,6 +735,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             o.put("blocks", blks)
             o.put("coverSeed", m.coverSeed)
             if (m.createdLocalDate != null) o.put("createdLocalDate", m.createdLocalDate)
+            if (m.somedayPromptDone) o.put("somedayPromptDone", true)
             arr.put(o)
         }
         // S-10：読み込めなかった要素は原文のまま書き戻し、保存のたびに消えていかないようにする
@@ -824,6 +852,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         val reunionDismissed: String? = null,
         val dismissedKeys: Set<String> = emptySet(),
         val coverEnabled: Boolean = true,
+        val somedayPromptDay: String? = null,
     )
 
     private fun parseFile(f: File): Parsed? {
@@ -926,6 +955,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                             blocks = blocks,
                             coverSeed = it.optInt("coverSeed", 0),
                             createdLocalDate = it.optString("createdLocalDate").ifBlank { null },
+                            somedayPromptDone = it.optBoolean("somedayPromptDone", false),
                         )
                     }.getOrNull()
                 }
@@ -960,6 +990,8 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                 reunionDismissed = latestDismissed ?: dismissed.lastOrNull(),
                 dismissedKeys = dismissed,
                 coverEnabled = root.optBoolean("coverEnabled", true),
+                somedayPromptDay = if (root.isNull("somedayPromptDay")) null
+                else root.optString("somedayPromptDay").ifBlank { null },
             )
         } catch (_: Exception) {
             null
@@ -1037,6 +1069,8 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         _dismissedKeys.value = parsed.dismissedKeys
         coverEnabledFlag = parsed.coverEnabled
         _coverEnabled.value = parsed.coverEnabled
+        somedayPromptDayValue = parsed.somedayPromptDay
+        _somedayPromptDay.value = parsed.somedayPromptDay
         _data.value = parsed.data
         if (parsed.skipped > 0) {
             postNotice("一部のメモを読み込めませんでした（${parsed.skipped}件）。データは残してあります")
@@ -1059,6 +1093,8 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             storedDismissedKeys = emptySet()
             _reunionDismissed.value = null
             _dismissedKeys.value = emptySet()
+            somedayPromptDayValue = null
+            _somedayPromptDay.value = null
             recoveryUncertain = false
         }
         _lastSaveFailed.value = !finishPendingDeletion()

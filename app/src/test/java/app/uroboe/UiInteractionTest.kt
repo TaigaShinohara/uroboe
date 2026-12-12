@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
@@ -130,8 +132,8 @@ class UiInteractionTest {
                     data = StoreData(TestFixtures.sampleMemos()),
                     now = TestFixtures.NOW,
                     saveFailed = false,
-                    onOpenDetail = { openedId = it }, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = { openedId = it }, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
@@ -155,14 +157,14 @@ class UiInteractionTest {
                     reunion = MemoLogic.Reunion(reunionMemo, MemoLogic.ReunionKind.DAYS_100),
                     onReunionRestart = { restartedId = it.id },
                     onReunionDismiss = { dismissedId = it.id },
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
-        composeRule.onNodeWithText("そろそろやろうに戻す").performClick()
+        composeRule.onNodeWithText("いつかやるに入れ直す").performClick()
         assertEquals(reunionMemo.id, restartedId)
         composeRule.onNodeWithText("とじる").performClick()
         assertEquals(reunionMemo.id, dismissedId)
@@ -177,8 +179,8 @@ class UiInteractionTest {
                     data = StoreData(TestFixtures.sampleMemos()),
                     now = TestFixtures.NOW,
                     saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = { exported = true },
                 )
@@ -199,8 +201,8 @@ class UiInteractionTest {
                     data = StoreData(TestFixtures.sampleMemos()),
                     now = TestFixtures.NOW,
                     saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToSomeday = {},
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                     coverEnabled = true,
@@ -247,8 +249,8 @@ class UiInteractionTest {
     }
 
     @Test
-    fun home_longPressCard_opensMenuAndMovesToSomeday() {
-        var somedayId: Long? = null
+    fun home_longPressCard_opensMenuAndMovesToNormal() {
+        var normalId: Long? = null
         composeRule.setContent {
             UroboeTheme {
                 SingleScreen(
@@ -256,18 +258,69 @@ class UiInteractionTest {
                     now = TestFixtures.NOW,
                     saveFailed = false,
                     onOpenDetail = {}, onDefer = {},
-                    onMoveToSomeday = { somedayId = it.id },
-                    onMoveToActive = {}, onRequestDelete = {},
+                    onMoveToNormal = { normalId = it.id },
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
                     onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
-        // v0.6.2：スワイプ廃止。長押しでメニューが開き、「いつかやればいいへ」で保留へ回る
+        // v0.20.0：浮かんでいる「いつかやる」は、長押しメニューの「普通のメモへ」で忘却曲線から外せる
         composeRule.onNodeWithText("確定申告の領収書をまとめる")
             .performSemanticsAction(SemanticsActions.OnLongClick)
-        composeRule.onNodeWithText("いつかやればいいへ").performClick()
-        assertEquals(TestFixtures.dueMemo().id, somedayId)
+        composeRule.onNodeWithText("普通のメモへ").performClick()
+        assertEquals(TestFixtures.dueMemo().id, normalId)
+    }
+
+    @Test
+    fun home_longPressNormalMemo_movesToSomedayBox() {
+        var boxId: Long? = null
+        composeRule.setContent {
+            UroboeTheme {
+                SingleScreen(
+                    data = StoreData(TestFixtures.sampleMemos()),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    onOpenDetail = {}, onDefer = {},
+                    onMoveToNormal = {},
+                    onMoveToSomedayBox = { boxId = it.id }, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                    onWipe = {}, onAbout = {}, onExport = {},
+                )
+            }
+        }
+        // v0.20.0：普通のメモは長押しメニューの「いつかやるへ」で忘却曲線に乗せる
+        composeRule.onNodeWithText("いつか行きたい温泉リストを作る")
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.onNodeWithText("いつかやるへ").performClick()
+        assertEquals(TestFixtures.somedayMemo().id, boxId)
+    }
+
+    @Test
+    fun home_somedayPrompt_answersWithAcceptOrKeep() {
+        val answers = mutableListOf<Pair<Long, Boolean>>()
+        val prompt = TestFixtures.somedayMemo()
+        composeRule.setContent {
+            UroboeTheme {
+                SingleScreen(
+                    data = StoreData(TestFixtures.sampleMemos()),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    somedayPrompt = prompt,
+                    onSomedayPromptAnswer = { memo, accept -> answers += memo.id to accept },
+                    onOpenDetail = {}, onDefer = {},
+                    onMoveToNormal = {}, onMoveToSomedayBox = {}, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                    onWipe = {}, onAbout = {}, onExport = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("いつかやる？").assertExists()
+        // 提案中のメモは、普通のメモの一覧に二重表示しない
+        composeRule.onAllNodesWithText("いつか行きたい温泉リストを作る").assertCountEquals(1)
+        composeRule.onNodeWithText("このまま").performClick()
+        composeRule.onNodeWithText("いつかやるへ").performClick()
+        assertEquals(listOf(prompt.id to false, prompt.id to true), answers)
     }
 
     @Test

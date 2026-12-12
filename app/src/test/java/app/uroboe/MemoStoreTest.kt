@@ -149,8 +149,10 @@ class MemoStoreTest {
     fun statusUndoPreservesCoverChangedAfterTheOriginalAction() {
         val store = MemoStore(tmpDir.newFolder())
         val memo = store.addMemo("cover")
+        store.setLowPriority(memo.id, false) // v0.20.0：書いたメモは普通のメモなので、先に「いつかやる」へ
+        val boxed = store.data.value.memos.single()
         store.setLowPriority(memo.id, true)
-        store.postNotice("保留", "元に戻す", memo)
+        store.postNotice("保留", "元に戻す", boxed)
         store.rerollCover(memo.id)
         assertTrue(store.undoLatestNotice())
         assertEquals(1, store.data.value.memos.single().coverSeed)
@@ -229,6 +231,7 @@ class MemoStoreTest {
         val store = MemoStore(dir)
         val t0 = 1_700_000_000_000L
         val memo = store.addMemo("再会したメモ", now = t0)
+        store.setLowPriority(memo.id, false, now = t0) // v0.20.0：再会は「いつかやる」のメモが対象
         store.deferToNextStage(memo.id, now = t0 + 2 * 3_600_000L)
         assertEquals(1, store.data.value.memos.first().reviewStage)
 
@@ -401,6 +404,7 @@ class MemoStoreTest {
         val store = MemoStore(dir)
         val t0 = 1_900_000_000_000L
         val m = store.addMemo("元の本文", now = t0)
+        store.setLowPriority(m.id, false, now = t0)
         val snapshot = store.data.value.memos.first()
 
         store.setLowPriority(m.id, true, now = t0 + 1000)
@@ -442,6 +446,7 @@ class MemoStoreTest {
         val store = MemoStore(dir)
         val t0 = 1_900_000_000_000L
         val m = store.addMemo("同じメモ", now = t0)
+        store.setLowPriority(m.id, false, now = t0)
 
         val snap1 = store.data.value.memos.first()
         store.setWillDo(m.id, now = t0 + 1000)
@@ -449,7 +454,7 @@ class MemoStoreTest {
 
         val snap2 = store.data.value.memos.first()
         store.setLowPriority(m.id, true, now = t0 + 2000)
-        store.postNotice("「いつかやればいい」へ保留しました", "元に戻す", snap2)
+        store.postNotice("普通のメモに戻しました", "元に戻す", snap2)
 
         assertTrue(store.undoLatestNotice())
         val restored = store.data.value.memos.first()
@@ -771,5 +776,39 @@ class MemoStoreTest {
             ),
         )
         assertEquals("領収書.pdf", memo.title)
+    }
+
+    // ---- v0.20.0 ----
+
+    @Test
+    fun newMemoStartsAsNormalMemoNewestFirst() {
+        val store = MemoStore(tmpDir.newFolder("normal_first"))
+        val first = store.addMemo("1件目", now = 1_700_000_000_000L)
+        val second = store.addMemo("2件目", now = 1_700_000_060_000L)
+        val memos = store.data.value.memos
+        assertTrue(memos.all { it.lowPriority })
+        assertEquals(listOf(second.id, first.id), MemoLogic.sortNormal(memos).map { it.id })
+        assertTrue(MemoLogic.sortActiveByForgettingCurve(memos, 1_700_000_120_000L).isEmpty())
+    }
+
+    @Test
+    fun answeringSomedayPromptPersistsAndLimitsToOncePerDay() {
+        val dir = tmpDir.newFolder("someday_prompt")
+        val store = MemoStore(dir)
+        val t0 = 1_700_000_000_000L
+        val day = MemoLogic.DAY_MS
+        val a = store.addMemo("A", now = t0)
+        store.addMemo("B", now = t0 + 1000)
+
+        store.answerSomedayPrompt(a.id, accept = true, now = t0 + 8 * day)
+        store.flushPendingSave()
+
+        val reloaded = MemoStore(dir)
+        val memoA = reloaded.data.value.memos.first { it.id == a.id }
+        assertTrue(memoA.isSomeday)
+        assertTrue(memoA.somedayPromptDone)
+        val today = java.time.Instant.ofEpochMilli(t0 + 8 * day)
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+        assertEquals(today, reloaded.somedayPromptDay.value)
     }
 }
