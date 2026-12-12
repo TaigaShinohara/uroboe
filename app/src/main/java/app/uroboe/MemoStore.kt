@@ -417,6 +417,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         val maxExisting = _data.value.memos.maxOfOrNull { it.id } ?: 0L
         lastMemoId = maxOf(now * 1000 + nanoPart, maxExisting + 1, lastMemoId + 1)
         return Memo(
+            coverKey = 0,
             id = lastMemoId,
             body = body,
             question = question,
@@ -734,6 +735,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
             }
             o.put("blocks", blks)
             o.put("coverSeed", m.coverSeed)
+            if (m.coverKey != null) o.put("coverKey", m.coverKey)
             if (m.createdLocalDate != null) o.put("createdLocalDate", m.createdLocalDate)
             if (m.somedayPromptDone) o.put("somedayPromptDone", true)
             arr.put(o)
@@ -956,7 +958,9 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                             coverSeed = it.optInt("coverSeed", 0),
                             createdLocalDate = it.optString("createdLocalDate").ifBlank { null },
                             somedayPromptDone = it.optBoolean("somedayPromptDone", false),
-                        )
+                        ).let { m ->
+                            m.copy(coverKey = if (it.has("coverKey")) it.getInt("coverKey") else m.title.hashCode())
+                        }
                     }.getOrNull()
                 }
                 if (parsed != null) {

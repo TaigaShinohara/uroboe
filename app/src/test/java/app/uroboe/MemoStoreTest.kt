@@ -811,4 +811,30 @@ class MemoStoreTest {
             .atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
         assertEquals(today, reloaded.somedayPromptDay.value)
     }
+
+    // ---- v0.20.1 ----
+
+    @Test
+    fun newMemoStoresTitleIndependentCoverKey() {
+        val dir = tmpDir.newFolder("cover_key_new")
+        val memo = MemoStore(dir).addMemo("歯")
+
+        assertEquals(0, MemoStore(dir).data.value.memos.first { it.id == memo.id }.coverKey)
+    }
+
+    @Test
+    fun memoWithoutCoverKeyKeepsItsLookAfterTitleEdit() {
+        val dir = tmpDir.newFolder("cover_key_legacy")
+        File(dir, "memos.json").writeText(
+            """{"schemaVersion":2,"memos":[{"id":1,"body":"洗濯機の掃除","createdAt":1700000000000,"lowPriority":true}]}""",
+        )
+        val store = MemoStore(dir)
+        val key = "洗濯機の掃除".hashCode()
+        assertEquals(key, store.data.value.memos.single().coverKey)
+
+        store.editBody(1L, "洗濯槽の掃除", null, null)
+        store.flushPendingSave()
+
+        assertEquals(key, MemoStore(dir).data.value.memos.single().coverKey)
+    }
 }

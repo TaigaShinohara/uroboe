@@ -47,6 +47,23 @@ class CoverTest {
     }
 
     @Test
+    fun coverKeyKeepsDesignWhileTitleGrows() {
+        // v0.20.1：書き始めの1文字と保存後の全文で、色と模様が変わらない
+        val first = CoverLogic.specFor(42L, "歯", 0, coverKey = 0)
+        val full = CoverLogic.specFor(42L, "歯医者の予約を入れる", 0, coverKey = 0)
+        assertEquals(first, full)
+    }
+
+    @Test
+    fun legacyKeyKeepsOldDesign() {
+        val title = "洗濯機の掃除"
+        assertEquals(
+            CoverLogic.specFor(42L, title, 2),
+            CoverLogic.specFor(42L, title, 2, coverKey = title.hashCode()),
+        )
+    }
+
+    @Test
     fun glyphIsFirstLetterOrDigit() {
         assertEquals("旅", CoverLogic.specFor(1L, "旅行の持ち物").glyph)
         assertEquals("3", CoverLogic.specFor(1L, "3月の予定").glyph)

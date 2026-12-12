@@ -898,7 +898,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.20.0\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.20.1\n\n" +
                         "書いたメモは、ふつうのメモ帳のように新しい順に並びます。「いつかやる」に入れたメモだけが、忘却曲線に沿って忘れかけた頃に上へ浮かびます。勝手には消えません。\n\n" +
                         "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
                         "メモを長押しするとメニューが出て、「いつかやるへ」「やった」などを選べます。浮かんできたメモは「そろそろやる」「まだやらない」「普通のメモへ」も選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
@@ -1529,7 +1529,7 @@ fun SingleScreen(
 
     // v0.5.2：本人の指示でメモは二列グリッド表示に変更（見出し類は全幅）
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) 1 else 2),
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1879,7 +1879,9 @@ fun WriteScreen(
                 ),
             )
             }
-            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            // v0.20.1：帯がある時は、本文が帯の下端に張り付かないように余白を空ける
+            val bandGap = if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) 10.dp else 0.dp
+            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = bandGap)) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -2454,36 +2456,51 @@ private fun DetailActions(
     onRequestDelete: () -> Unit,
 ) {
     // v0.16.0（本人指示）：操作ボタンは一列に並べる（アイコン上＋テキスト下）。
-    // 以前の2列／拡大文字で1列への切替は、本人の指示で一列固定に置き換えた。
-    // v0.17.0：ラベルが2行になるボタンがあっても、4つの高さをそろえる
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(top = 10.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    // v0.20.1：文字を大きくしている時だけ2列に折り返す（並び順は同じ）。
+    // v0.17.0：ラベルが2行になるボタンがあっても、同じ行の高さをそろえる
+    val buttons = mutableListOf<@Composable (Modifier) -> Unit>()
+    fun add(
+        label: String,
+        icon: ActionIconKind,
+        onClick: () -> Unit,
+        kind: UroboeButtonKind,
+        feedback: HapticFeedbackType? = null,
     ) {
-        val button = Modifier.weight(1f).fillMaxHeight()
-        if (memo.lowPriority) {
-            // v0.20.0：普通のメモは「いつかやるへ」「やった」「削除する」
-            DetailActionButton(
-                "いつかやるへ", ActionIconKind.Bookmark, { onToggleLowPriority(false) },
-                UroboeButtonKind.Primary, button,
-            )
-            DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
-            DetailActionButton("削除する", ActionIconKind.Trash, onRequestDelete, UroboeButtonKind.Danger, button)
+        buttons += { modifier ->
+            if (feedback == null) DetailActionButton(label, icon, onClick, kind, modifier)
+            else DetailActionButton(label, icon, onClick, kind, modifier, feedback)
+        }
+    }
+    if (memo.lowPriority) {
+        // v0.20.0：普通のメモは「いつかやるへ」「やった」「削除する」
+        add("いつかやるへ", ActionIconKind.Bookmark, { onToggleLowPriority(false) }, UroboeButtonKind.Primary)
+        add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
+        add("削除する", ActionIconKind.Trash, onRequestDelete, UroboeButtonKind.Danger)
+    } else {
+        val committed = memo.willDoAt != null
+        if (committed) {
+            add("固定を外す", ActionIconKind.Undo, onClearWillDo, UroboeButtonKind.Primary)
+            add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
         } else {
-            val committed = memo.willDoAt != null
-            if (committed) {
-                DetailActionButton("固定を外す", ActionIconKind.Undo, onClearWillDo, UroboeButtonKind.Primary, button)
-                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
-            } else {
-                DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo, UroboeButtonKind.Primary, button)
-            }
-            DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, UroboeButtonKind.Neutral, button)
-            DetailActionButton(
-                "普通のメモへ", ActionIconKind.Undo, { onToggleLowPriority(true) },
-                UroboeButtonKind.Neutral, button,
-            )
-            if (!committed) {
-                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
+            add("そろそろやる", ActionIconKind.ToTop, onWillDo, UroboeButtonKind.Primary)
+        }
+        add("まだやらない", ActionIconKind.Clock, onDefer, UroboeButtonKind.Neutral)
+        add("普通のメモへ", ActionIconKind.Undo, { onToggleLowPriority(true) }, UroboeButtonKind.Neutral)
+        if (!committed) {
+            add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
+        }
+    }
+    val perRow = if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) 2 else buttons.size
+    Column(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        buttons.chunked(perRow).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { button -> button(Modifier.weight(1f).fillMaxHeight()) }
             }
         }
     }
