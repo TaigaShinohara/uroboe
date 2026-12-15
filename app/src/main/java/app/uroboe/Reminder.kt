@@ -26,6 +26,18 @@ object Reminder {
     private const val ACTION_FIRE = "app.uroboe.action.REMINDER"
     private const val HOUR = 19
 
+    /**
+     * 「夕方のお知らせ」のスイッチを押した次の一手。
+     * オン中なら切る。オフで、まだ通知の許可が要るなら許可を尋ねる。それ以外はオンにする。
+     */
+    enum class ToggleStep { TurnOff, TurnOn, NeedPermission }
+
+    fun toggleStep(currentlyOn: Boolean, needsRuntimePermission: Boolean): ToggleStep = when {
+        currentlyOn -> ToggleStep.TurnOff
+        needsRuntimePermission -> ToggleStep.NeedPermission
+        else -> ToggleStep.TurnOn
+    }
+
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 

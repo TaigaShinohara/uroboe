@@ -21,6 +21,13 @@ class ReminderTest {
     }
 
     @Test
+    fun スイッチの次の一手は状態で決まる() {
+        assertTrue(Reminder.toggleStep(currentlyOn = true, needsRuntimePermission = true) == Reminder.ToggleStep.TurnOff)
+        assertTrue(Reminder.toggleStep(currentlyOn = false, needsRuntimePermission = true) == Reminder.ToggleStep.NeedPermission)
+        assertTrue(Reminder.toggleStep(currentlyOn = false, needsRuntimePermission = false) == Reminder.ToggleStep.TurnOn)
+    }
+
+    @Test
     fun 同じ日には2回出さない() {
         assertFalse(Reminder.shouldNotify(listOf(TestFixtures.dueMemo()), now, today, today.toString()))
         assertTrue(Reminder.shouldNotify(listOf(TestFixtures.dueMemo()), now, today, today.minusDays(1).toString()))

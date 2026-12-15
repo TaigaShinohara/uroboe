@@ -2,10 +2,12 @@ package app.uroboe
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -244,25 +246,33 @@ fun UroboeApp(store: MemoStore) {
     val coverEnabled by store.coverEnabled.collectAsState()
     // v0.19.0：夕方のお知らせ。オンにする瞬間にだけ通知の許可を尋ねる（拒否されたらオンにしない）
     var reminderOn by remember { mutableStateOf(Reminder.isEnabled(context)) }
+    var askNotificationSettings by rememberSaveable { mutableStateOf(false) }
     val reminderPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             Reminder.setEnabled(context, true); reminderOn = true
-            store.postNotice("夕方のお知らせをオンにしました（忘れかけがある日だけ、1日1回まで）")
+            store.postNotice("夕方のお知らせをオンにしました。忘れかけがある日だけ、1日1回までです")
         } else {
-            store.postNotice("通知が許可されなかったため、オンにしませんでした")
+            askNotificationSettings = true
         }
     }
     val toggleReminder = {
-        if (reminderOn) {
-            Reminder.setEnabled(context, false); reminderOn = false
-            store.postNotice("夕方のお知らせをオフにしました")
-        } else if (Build.VERSION.SDK_INT >= 33 &&
+        val needsPermission = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            runCatching { reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        } else {
-            Reminder.setEnabled(context, true); reminderOn = true
-            store.postNotice("夕方のお知らせをオンにしました（忘れかけがある日だけ、1日1回まで）")
+        when (Reminder.toggleStep(reminderOn, needsPermission)) {
+            Reminder.ToggleStep.TurnOff -> {
+                Reminder.setEnabled(context, false); reminderOn = false
+                store.postNotice("夕方のお知らせをオフにしました")
+            }
+            Reminder.ToggleStep.TurnOn -> {
+                Reminder.setEnabled(context, true); reminderOn = true
+                store.postNotice("夕方のお知らせをオンにしました。忘れかけがある日だけ、1日1回までです")
+            }
+            Reminder.ToggleStep.NeedPermission -> {
+                val launched = runCatching {
+                    reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }.isSuccess
+                if (!launched) askNotificationSettings = true
+            }
         }
     }
     val notice by store.notice.collectAsState()
@@ -493,7 +503,7 @@ fun UroboeApp(store: MemoStore) {
                             }
                         },
                         actions = {
-                            // v0.19.0：検索。分類やタグは作らず、探すときだけ開く小さな入口
+                            // 検索は、メモがあるときだけ。メニューは空のときも右上に置く（下までスクロールさせない）
                             if (data.memos.isNotEmpty()) {
                                 TextButton(onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -503,6 +513,23 @@ fun UroboeApp(store: MemoStore) {
                                     Text(if (searchOpen) "とじる" else "検索", color = Palette.Accent)
                                 }
                             }
+                            HomeMenuButton(
+                                coverEnabled = coverEnabled,
+                                reminderEnabled = reminderOn,
+                                onToggleCover = { store.setCoverEnabled(!coverEnabled) },
+                                onToggleReminder = { toggleReminder() },
+                                onAbout = { showAbout = true },
+                                onExport = {
+                                    runCatching { exportLauncher.launch("uroboe-backup.zip") }
+                                        .onFailure { fileMessage = "保存先を開けませんでした" }
+                                },
+                                onRestore = {
+                                    runCatching {
+                                        restoreLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream"))
+                                    }.onFailure { fileMessage = "バックアップを選ぶ画面を開けませんでした" }
+                                },
+                                onWipe = { confirmWipe = true },
+                            )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = Palette.Paper,
@@ -589,20 +616,7 @@ fun UroboeApp(store: MemoStore) {
                             completeClosesDetail = false
                             confirmCompleteId = memo.id
                         },
-                        onWipe = { confirmWipe = true },
-                        onAbout = { showAbout = true },
                         coverEnabled = coverEnabled,
-                        onToggleCover = { store.setCoverEnabled(!coverEnabled) },
-                        reminderEnabled = reminderOn,
-                        onToggleReminder = { toggleReminder() },
-                        onExport = {
-                            runCatching { exportLauncher.launch("uroboe-backup.zip") }
-                                .onFailure { fileMessage = "保存先を開けませんでした" }
-                        },
-                        onRestore = {
-                            runCatching { restoreLauncher.launch(arrayOf("application/zip", "application/json", "text/plain", "application/octet-stream")) }
-                                .onFailure { fileMessage = "バックアップを選ぶ画面を開けませんでした" }
-                        },
                     )
                     // v0.6.0：通知は M3 スナックバーの見た目（暗色面＋明色文字）にし、下からスライドインさせる。
                     // 退場アニメーションのために最後の通知を保持しておく（中身が先に消えると空の箱が下がってしまうため）
@@ -693,13 +707,16 @@ fun UroboeApp(store: MemoStore) {
         ) { key ->
             when (key) {
                 0 -> OnboardingScreen(
-                    onDone = {
+                    mode = if (prefs.getBoolean("onboarded", false)) OnboardingMode.Replay else OnboardingMode.FirstLaunch,
+                    onWrite = {
+                        prefs.edit().putBoolean("onboarded", true).apply()
+                        showOnboarding = false
+                        writeOpen = true
+                    },
+                    onDismiss = {
                         prefs.edit().putBoolean("onboarded", true).apply()
                         showOnboarding = false
                     },
-                    canExitToHome = prefs.getBoolean("onboarded", false),
-                    onExit = { showOnboarding = false },
-                    onSelectType = { prefs.edit().putInt("user_type", it).apply() },
                 )
                 // v0.5.1：保存ボタンは廃止し、書く画面も自動保存にした（詳細画面と同方式）
                 1 -> WriteScreen(
@@ -898,20 +915,41 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.20.2\n\n" +
-                        "書いたメモは、ふつうのメモ帳のように新しい順に並びます。「いつかやる」に入れたメモだけが、忘却曲線に沿って忘れかけた頃に上へ浮かびます。勝手には消えません。\n\n" +
-                        "メモには写真やファイルを添付できて、チェックボックス・カウンター・カレンダーなどの部品（ブロック）も置けます。添付はこの端末の中にコピーして保存します。写真や動画のあるメモはそれがサムネになり、無いメモには題名から自動で決まる色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、「その他」から全体をオフにもできます。\n\n" +
-                        "メモを長押しするとメニューが出て、「いつかやるへ」「やった」などを選べます。浮かんできたメモは「そろそろやる」「まだやらない」「普通のメモへ」も選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
-                        "機種変更やアプリの入れ直しでは、メモは移りません。移したいときは、画面いちばん下の「その他」→「データを書き出す」で控えを保存し、新しい端末の「データを復元する」で戻してください。\n\n" +
-                        "アプリを削除（アンインストール）すると、メモもすべて消えます。"
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.21.0\n\n" +
+                        "書いたメモは、ふつうのメモ帳のように新しい順に並びます。「いつかやる」に入れたメモだけが、忘れかけた頃に上へ浮かびます。勝手には消えません。\n\n" +
+                        "写真やファイルも付けられます。チェックやカレンダーなどの部品も置けます。写真や動画があると、それが表紙になります。無いメモには、色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、右上の「メニュー」から全体をオフにもできます。\n\n" +
+                        "カードをタップすると中身が開きます。長押しでも、いつかやる・やった、を選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
+                        "別のスマホへ移すときは、右上の「メニュー」→「データを書き出す」で控えを保存し、新しい端末の「データを復元する」で戻してください。アプリを消すと、メモも消えます。"
                 )
             },
             confirmButton = {
                 UroboeButton(onClick = { showAbout = false }) { Text("閉じる") }
             },
             dismissButton = {
-                // v0.5：「使い方」はヘッダーから移し、ここから開けるようにした
                 TextButton(onClick = { showAbout = false; showOnboarding = true }) { Text("使い方を見る") }
+            },
+        )
+    }
+
+    if (askNotificationSettings) {
+        AlertDialog(
+            onDismissRequest = { askNotificationSettings = false },
+            containerColor = Palette.CardWhite,
+            title = { Text("通知をオンにできませんでした") },
+            text = {
+                Text("夕方のお知らせは、忘れかけがある日だけ、1日1回だけ届きます。使うには、端末の設定でこのアプリの通知を許可してください。")
+            },
+            confirmButton = {
+                UroboeButton(onClick = {
+                    askNotificationSettings = false
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    intent.setData(Uri.fromParts("package", context.packageName, null))
+                    runCatching { context.startActivity(intent) }
+                        .onFailure { store.postNotice("設定画面を開けませんでした") }
+                }) { Text("設定を開く") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askNotificationSettings = false }) { Text("今はしない") }
             },
         )
     }
@@ -1300,7 +1338,8 @@ private fun MemoGridCard(
         }
         Text(
             memo.title,
-            style = if (quiet) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleMedium,
+            style = (if (quiet) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleMedium)
+                .copy(lineBreak = LineBreak.Heading),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -1371,7 +1410,7 @@ private fun SomedayPromptCard(
                     .background(Palette.Accent)
                     .padding(horizontal = 9.dp, vertical = 2.dp),
             ) {
-                Text("いつかやる？", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                Text("いつかやる？", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -1449,6 +1488,58 @@ fun MenuActionRow(
     }
 }
 
+/**
+ * ホーム右上の「メニュー」。書き出し・復元・夕方のお知らせ・このアプリについて。
+ * 一覧の一番下に置かない（メモが増えると、初めての人はたどり着けない）。
+ */
+@Composable
+fun HomeMenuButton(
+    coverEnabled: Boolean,
+    reminderEnabled: Boolean,
+    onToggleCover: () -> Unit,
+    onToggleReminder: () -> Unit,
+    onAbout: () -> Unit,
+    onExport: () -> Unit,
+    onRestore: () -> Unit,
+    onWipe: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { menuOpen = true }) {
+            Text("メニュー", color = Palette.Accent)
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (coverEnabled) "表紙：オン（タップでオフ）" else "表紙：オフ（タップでオン）") },
+                onClick = { menuOpen = false; onToggleCover() },
+            )
+            DropdownMenuItem(
+                text = { Text(if (reminderEnabled) "夕方のお知らせ：オン（タップでオフ）" else "夕方のお知らせ：オフ（タップでオン）") },
+                onClick = { menuOpen = false; onToggleReminder() },
+            )
+            DropdownMenuItem(
+                text = { Text("このアプリについて") },
+                onClick = { menuOpen = false; onAbout() },
+            )
+            DropdownMenuItem(
+                text = { Text("データを書き出す") },
+                onClick = { menuOpen = false; onExport() },
+            )
+            DropdownMenuItem(
+                text = { Text("データを復元する") },
+                onClick = { menuOpen = false; onRestore() },
+            )
+            DropdownMenuItem(
+                text = { Text("データをすべて消す", color = MaterialTheme.colorScheme.error) },
+                onClick = { menuOpen = false; onWipe() },
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SingleScreen(
@@ -1473,16 +1564,8 @@ fun SingleScreen(
     onComplete: (Memo) -> Unit,
     showLongPressHint: Boolean = false,
     onLongPressUsed: () -> Unit = {},
-    onWipe: () -> Unit,
-    onAbout: () -> Unit,
-    onExport: () -> Unit,
-    onRestore: () -> Unit = {},
-    // v0.10.1：自動カバーの全体オン/オフ
+    // v0.10.1：自動カバーの全体オン/オフ（カードの表紙。切替は右上のメニュー）
     coverEnabled: Boolean = true,
-    onToggleCover: () -> Unit = {},
-    // v0.19.0：夕方のお知らせ（初期値オフ）
-    reminderEnabled: Boolean = false,
-    onToggleReminder: () -> Unit = {},
     // v0.19.0：検索語（空なら通常表示）
     searchQuery: String = "",
 ) {
@@ -1546,7 +1629,7 @@ fun SingleScreen(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        "保存に失敗しました。空き容量を確認し、念のため一番下の「その他」→「データを書き出す」で控えを取ってください。",
+                        "保存に失敗しました。空き容量を確認し、右上の「メニュー」から「データを書き出す」で控えを取ってください。",
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -1602,7 +1685,7 @@ fun SingleScreen(
             if (showLongPressHint) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        "カードを長押しすると、いつかやるへ・やった、が選べます。",
+                        "カードをタップすると開けます。長押しで、いつかやる・やった、を選べます。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
@@ -1705,47 +1788,6 @@ fun SingleScreen(
             }
         }
 
-        // フッター（v0.5：低頻度の管理は「その他」に集約し、常時表示から外した）
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            var menuOpen by remember { mutableStateOf(false) }
-            Spacer(Modifier.height(26.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Line))
-            Box(Modifier.padding(top = 6.dp)) {
-                TextButton(onClick = { menuOpen = true }) {
-                    Text("その他", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                // v0.6.0：メニューの面色は M3 標準（surfaceContainer）に任せる
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(if (coverEnabled) "自動カバー：オン（タップでオフ）" else "自動カバー：オフ（タップでオン）") },
-                        onClick = { menuOpen = false; onToggleCover() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (reminderEnabled) "夕方のお知らせ：オン（タップでオフ）" else "夕方のお知らせ：オフ（タップでオン）") },
-                        onClick = { menuOpen = false; onToggleReminder() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("このアプリについて") },
-                        onClick = { menuOpen = false; onAbout() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("データを書き出す") },
-                        onClick = { menuOpen = false; onExport() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("データを復元する") },
-                        onClick = { menuOpen = false; onRestore() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("データをすべて消す", color = MaterialTheme.colorScheme.error) },
-                        onClick = { menuOpen = false; onWipe() },
-                    )
-                }
-            }
-        }
     }
 
     // v0.6.2：長押しメニュー（M3 ボトムシート）。スワイプ廃止後の状態変更の入口
@@ -1911,11 +1953,19 @@ fun WriteScreen(
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 120.dp).focusRequester(focusRequester),
                     decorationBox = { inner ->
                         if (body.isEmpty()) {
-                            Text("メモ", fontSize = 17.sp, color = Palette.InkSoft)
+                            Text("思いついたことを、ここに", fontSize = 17.sp, color = Palette.InkSoft)
                         }
                         inner()
                     },
                 )
+                if (body.isEmpty()) {
+                    Text(
+                        "戻ると、保存されます。",
+                        fontSize = 12.5.sp,
+                        color = Palette.InkSoft,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 // v0.9.0：添付とブロック（メモができてから表示する）
                 val memo = createdMemo
                 if (memo != null) {
@@ -2012,10 +2062,9 @@ private fun DetailActionButton(
             Spacer(Modifier.height(4.dp))
             Text(
                 text,
-                // v0.16.0：一列×4で最も長い「いつかやればいいへ」が、360dp幅＋文字1.3倍でも
-                // 2行に収まる大きさ（実測で担保：editScreen_largeFont_longCaption）
-                fontSize = 10.sp,
-                lineHeight = 12.5.sp,
+                // 最小 12sp。文字 1.3 倍のときはボタンを2列にして、言葉の途中で折らない
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 // v0.17.0：2行に割れるときは行の長さを均す（「いつかやればいい／へ」の1字ぶら下がりを防ぐ）
@@ -2506,53 +2555,21 @@ private fun DetailActions(
     }
 }
 
-// ---------------- オンボーディング ----------------
+// ---------------- はじめて開いたとき ----------------
+
+/** 初回は書いてみるところまで連れていく。使い方の再表示は、読んで閉じるだけ。 */
+enum class OnboardingMode { FirstLaunch, Replay }
 
 @Composable
 fun OnboardingScreen(
-    onDone: () -> Unit,
-    canExitToHome: Boolean = false,
-    onExit: () -> Unit = {},
-    onSelectType: (Int) -> Unit = {},
+    mode: OnboardingMode,
+    onWrite: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    var page by rememberSaveable { mutableStateOf(0) }
-    var selectedType by rememberSaveable { mutableStateOf(-1) }
     val haptic = LocalHapticFeedback.current
-    var confirmSkip by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = !confirmSkip) {
-        when {
-            page > 0 -> page--
-            canExitToHome -> onExit()
-            else -> confirmSkip = true
-        }
-    }
-    val pages = listOf(
-        Triple(
-            "書くだけでいい",
-            "思いついたら、1行だけ書く。\n分類も、フォルダも、整理もいりません。",
-            false,
-        ),
-        Triple(
-            "どのタイプに近い？",
-            "",
-            false,
-        ),
-        Triple(
-            "「いつかやる」は、忘れかけた頃に浮かぶ",
-            "書いたメモは、ふつうのメモ帳のように新しい順に並びます。\n「いつかやる」に入れたメモだけが、忘却曲線に沿って\n忘れかけた頃に上へ浮かび上がります。勝手には消えません。",
-            true,
-        ),
-        Triple(
-            "さばき方は、長押しひとつ",
-            "カードを長押しするとメニューが出て、\n「いつかやるへ」「やった」などを選べます。\n浮かんできたメモには「そろそろやる」「まだやらない」も。\n開いた画面でも同じことができて、やれたら「やった」で完了です。\n機種を変えるときは「その他」からデータを書き出してください。アプリを削除すると、メモも消えます。",
-            true,
-        ),
-    )
-    val types = listOf(
-        "よく忘れる" to "忘れて、いいんです。\nこのアプリが覚えていて、「そろそろ」の頃に上へ出してきます。\nよく忘れるあなたに、最適です。",
-        "マルチタスクが苦手" to "同時に抱えなくて、いいんです。\n頭の中の「いつかやろう」は、ぜんぶここに預けてください。\n1つずつ向き合いたいあなたに、最適です。",
-        "期限に追われたくない" to "締め切りは、ありません。\n「いつかやろう」が「そろそろやろう」に変わるまで、静かに並べて待っています。\n期限が苦手なあなたに、最適です。",
-    )
+    BackHandler { onDismiss() }
+    val startWriting = mode == OnboardingMode.FirstLaunch
+
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(
             Modifier
@@ -2562,153 +2579,50 @@ fun OnboardingScreen(
                 .padding(28.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            // v0.6.0：ページ切り替えは M3 モーション（フェード＋わずかなスライド）でつなぐ
-            // v0.7.1（U-4）：「動きを減らす」設定時は即時表示に切り替える
-            val reduceMotion = rememberReduceMotion()
-            AnimatedContent(
-                targetState = page,
-                transitionSpec = {
-                    if (reduceMotion) EnterTransition.None togetherWith ExitTransition.None
-                    else (fadeIn(MotionTokens.baseFade()) + slideInHorizontally(MotionTokens.baseOffset()) { it / 12 }) togetherWith
-                        fadeOut(MotionTokens.fastFade())
-                },
-                label = "onboardingPage",
-            ) { currentPage ->
-            Column {
-            FloatingMemoMotif(centered = false, elevatedTop = pages[currentPage].third)
+            FloatingMemoMotif(centered = false, elevatedTop = true)
             Spacer(Modifier.height(28.dp))
-            if (currentPage == 0) {
-                Text(
-                    "「いつかやろう」を「そろそろやろう」に",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-            Text(pages[currentPage].first, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "「いつかやろう」を「そろそろやろう」に",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("書くだけでいい", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(12.dp))
-            if (currentPage == 1) {
-                Text(
-                    "どれを選んでも、メモの浮かび方は同じです。急かしたり、比べたりはしません。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    types.forEachIndexed { i, type ->
-                        val selected = selectedType == i
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(MaterialTheme.shapes.large)
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface
-                                )
-                                .border(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outlineVariant,
-                                    MaterialTheme.shapes.large,
-                                )
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        selectedType = i
-                                        onSelectType(i)
-                                        // v0.7.1（U-3）：選択は軽い操作なので軽い側に統一
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    },
-                                )
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                if (selected) "${type.first} ✓" else type.first,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                AnimatedVisibility(visible = selectedType >= 0) {
-                    val idx = selectedType.coerceIn(0, types.lastIndex)
-                    Text(types[idx].second, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (selectedType < 0) {
-                    Text("当てはまるものを、タップしてみて。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                Text(pages[currentPage].second, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            }
-            }
-            Spacer(Modifier.height(34.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pages.indices.forEach { i ->
-                    // v0.6.0：ドットの伸縮もアニメーションさせる（v0.7.1 U-4：減速設定時は即時）
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (i == page) 22.dp else 8.dp,
-                        // v0.11.0：選択ドットは「ピルが選択肢間を流れる」動きなのでバネ snappy
-                        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(),
-                        label = "pageDot$i",
+            Text(
+                "思いついたことを、1行書くだけです。\n戻ると保存されます。勝手には消えません。",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "あとで思い出すものは「いつかやる」に入れると、忘れかけた頃、上の「そろそろやろう」に出てきます。",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "カードをタップすると、中身が開きます。",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "アプリを消すと、メモも消えます。別のスマホへ移すときは、右上の「メニュー」から書き出してください。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(28.dp))
+            UroboeButton(
+                kind = UroboeButtonKind.Primary,
+                onClick = {
+                    haptic.performHapticFeedback(
+                        if (startWriting) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
                     )
-                    Box(
-                        Modifier.width(dotWidth).height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                if (i == page) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            )
-                    )
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-            if (page < pages.lastIndex) {
-                UroboeButton(
-                    kind = UroboeButtonKind.Primary,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        page = (page + 1).coerceAtMost(pages.lastIndex)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("つぎへ") }
-                TextButton(onClick = { confirmSkip = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("スキップ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                UroboeButton(
-                    kind = UroboeButtonKind.Primary,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDone()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("はじめる") }
-            }
+                    if (startWriting) onWrite() else onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (startWriting) "書いてみる" else "とじる") }
         }
-    }
-    if (confirmSkip) {
-        AlertDialog(
-            onDismissRequest = { confirmSkip = false },
-            containerColor = Palette.CardWhite,
-            title = { Text("ひとつだけ、知っておいてください") },
-            text = {
-                Text(
-                    "書いたメモは消えずに一覧に残り、忘れかけた頃に上へ浮かびます。\n" +
-                        "※アプリを削除（アンインストール）するとメモもすべて消えます。"
-                )
-            },
-            confirmButton = {
-                UroboeButton(onClick = { confirmSkip = false; onDone() }, kind = UroboeButtonKind.Primary) { Text("わかってはじめる") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmSkip = false }) { Text("もどる") }
-            },
-        )
     }
 }

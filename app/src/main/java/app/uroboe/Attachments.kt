@@ -174,13 +174,13 @@ fun HomeAttachmentPreview(
                             .align(Alignment.BottomStart)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Palette.Ink.copy(alpha = 0.75f))
+                            .background(Palette.Ink)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             "▶ 動画",
                             style = MaterialTheme.typography.labelMedium,
-                            color = androidx.compose.ui.graphics.Color.White,
+                            color = Palette.Paper,
                         )
                     }
                 }
@@ -190,13 +190,13 @@ fun HomeAttachmentPreview(
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Palette.Ink.copy(alpha = 0.75f))
+                            .background(Palette.Ink)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             "＋${memo.attachments.size - 1}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = androidx.compose.ui.graphics.Color.White,
+                            color = Palette.Paper,
                         )
                     }
                 }

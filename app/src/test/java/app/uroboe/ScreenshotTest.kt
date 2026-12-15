@@ -92,7 +92,6 @@ class ScreenshotTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -119,7 +118,6 @@ class ScreenshotTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -145,7 +143,6 @@ class ScreenshotTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -166,7 +163,6 @@ class ScreenshotTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -199,12 +195,13 @@ class ScreenshotTest {
     fun onboarding_firstPage() {
         composeRule.setContent {
             AppShell {
-                OnboardingScreen(onDone = {})
+                OnboardingScreen(mode = OnboardingMode.FirstLaunch, onWrite = {}, onDismiss = {})
             }
         }
         capture("onboarding_first")
         assertNodeHealthy("書くだけでいい")
-        assertNodeHealthy("つぎへ")
+        assertNodeHealthy("書いてみる")
+        assertNodeHealthy("戻ると保存されます。", substring = true)
     }
 
     @Test
@@ -326,7 +323,6 @@ class ScreenshotTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -445,9 +441,74 @@ class ScreenshotTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val layout = layouts.single()
             assertTrue(
-                "$label (${layout.lineCount} lines)",
-                layout.lineCount in 1..2 && (0 until layout.lineCount).none { layout.isLineEllipsized(it) },
+                "$label は1行で読めること（${layout.lineCount}行）",
+                layout.lineCount == 1 && !layout.isLineEllipsized(0),
             )
         }
+    }
+
+    @Test
+    fun home_empty_chrome() {
+        val context = composeRule.activity
+        context.getSharedPreferences("uroboe_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("onboarded", true).commit()
+        val dir = java.io.File(context.cacheDir, "empty-chrome-${System.nanoTime()}").apply { mkdirs() }
+        val store = MemoStore(dir, context.applicationContext)
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        capture("home_empty_chrome")
+        assertNodeHealthy("まだメモがありません")
+        assertNodeHealthy("メニュー")
+        assertDescHealthy("新しいメモを書く")
+    }
+
+    @Test
+    fun home_dark_somedayPrompt() {
+        val prompt = TestFixtures.somedayMemo()
+        composeRule.setContent {
+            UroboeTheme(darkTheme = true) {
+                Box(Modifier.fillMaxSize().background(Palette.Paper)) {
+                    SingleScreen(
+                        data = StoreData(TestFixtures.sampleMemos()),
+                        now = TestFixtures.NOW,
+                        saveFailed = false,
+                        somedayPrompt = prompt,
+                        onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                        onMoveToSomedayBox = {}, onRequestDelete = {},
+                        onWillDo = {}, onComplete = {},
+                    )
+                }
+            }
+        }
+        capture("home_dark_prompt")
+        assertNodeHealthy("いつかやる？")
+        assertNodeHealthy("このまま")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h914dp-420dpi")
+    fun home_largeFont_isOneColumn() {
+        composeRule.setContent {
+            AppShell {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f),
+                ) {
+                    SingleScreen(
+                        data = StoreData(TestFixtures.sampleMemos()),
+                        now = TestFixtures.NOW,
+                        saveFailed = false,
+                        onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                        onMoveToSomedayBox = {}, onRequestDelete = {},
+                        onWillDo = {}, onComplete = {},
+                    )
+                }
+            }
+        }
+        capture("home_large_font")
+        val upper = composeRule.onNodeWithText("Devinの契約をどうするか決める").fetchSemanticsNode().boundsInRoot
+        val lower = composeRule.onNodeWithText("確定申告の領収書をまとめる").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "文字1.3倍ではカードが横に並ばない",
+            upper.bottom <= lower.top + 1f || lower.bottom <= upper.top + 1f,
+        )
     }
 }
