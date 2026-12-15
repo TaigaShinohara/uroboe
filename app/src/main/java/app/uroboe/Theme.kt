@@ -64,8 +64,11 @@ private val UroboeTypography = Typography(
     labelMedium = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, lineHeight = 16.sp),
 )
 
-/** v0.20.1：文字がこの倍率以上なら、一覧は1列、詳細の操作ボタンは2列にする（語の途中で折れないように）。 */
-const val LARGE_FONT_SCALE = 1.5f
+/**
+ * 文字がこの倍率以上なら、一覧は1列、詳細の操作ボタンは2列にする。
+ * 1.3倍（端末の「大きい文字」でよく使う段）でも、ボタンの言葉が途中で割れないようにする。
+ */
+const val LARGE_FONT_SCALE = 1.3f
 
 @Composable
 fun UroboeTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

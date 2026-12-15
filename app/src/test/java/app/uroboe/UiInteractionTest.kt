@@ -68,12 +68,12 @@ class UiInteractionTest {
     fun choosingBlockTypeCreatesDraftOnlyAfterSelection() {
         val store = openNewMemo()
         // v0.16.0：追加ボタンはアイコンのみ（読み上げ名で操作する）
-        composeRule.onNodeWithContentDescription("ブロックを追加").performClick()
+        composeRule.onNodeWithContentDescription("部品を追加").performClick()
         composeRule.onNodeWithText("チェックボックス").assertIsDisplayed()
         assertTrue(store.data.value.memos.isEmpty())
 
         composeRule.onNodeWithText("チェックボックス").performClick()
-        composeRule.onNodeWithContentDescription("ブロックを追加").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("部品を追加").assertIsDisplayed()
         assertEquals(BlockType.CHECK, store.data.value.memos.single().blocks.single().type)
     }
 
@@ -121,6 +121,8 @@ class UiInteractionTest {
         }
         composeRule.onNodeWithText("うろぼえ").assertIsDisplayed()
         composeRule.onNodeWithText("まだメモがありません").assertIsDisplayed()
+        composeRule.onNodeWithText("メニュー").assertIsDisplayed()
+        composeRule.onAllNodesWithText("その他").assertCountEquals(0)
     }
 
     @Test
@@ -135,7 +137,6 @@ class UiInteractionTest {
                     onOpenDetail = { openedId = it }, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -160,7 +161,6 @@ class UiInteractionTest {
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -171,47 +171,46 @@ class UiInteractionTest {
     }
 
     @Test
-    fun home_otherMenu_exportIsReachable() {
+    fun home_menu_exportIsReachable() {
         var exported = false
         composeRule.setContent {
             UroboeTheme {
-                SingleScreen(
-                    data = StoreData(TestFixtures.sampleMemos()),
-                    now = TestFixtures.NOW,
-                    saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
-                    onMoveToSomedayBox = {}, onRequestDelete = {},
-                    onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = { exported = true },
+                HomeMenuButton(
+                    coverEnabled = true,
+                    reminderEnabled = false,
+                    onToggleCover = {},
+                    onToggleReminder = {},
+                    onAbout = {},
+                    onExport = { exported = true },
+                    onRestore = {},
+                    onWipe = {},
                 )
             }
         }
-        composeRule.onNodeWithText("その他").performClick()
+        composeRule.onNodeWithText("メニュー").performClick()
         composeRule.onNodeWithText("データを書き出す").assertIsDisplayed().performClick()
         assertTrue(exported)
     }
 
     @Test
-    fun home_otherMenu_coverToggleIsReachable() {
-        // v0.10.1：「その他」から自動カバーのオン/オフが切り替えられること
+    fun home_menu_coverToggleIsReachable() {
         var toggled = false
         composeRule.setContent {
             UroboeTheme {
-                SingleScreen(
-                    data = StoreData(TestFixtures.sampleMemos()),
-                    now = TestFixtures.NOW,
-                    saveFailed = false,
-                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
-                    onMoveToSomedayBox = {}, onRequestDelete = {},
-                    onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
+                HomeMenuButton(
                     coverEnabled = true,
+                    reminderEnabled = false,
                     onToggleCover = { toggled = true },
+                    onToggleReminder = {},
+                    onAbout = {},
+                    onExport = {},
+                    onRestore = {},
+                    onWipe = {},
                 )
             }
         }
-        composeRule.onNodeWithText("その他").performClick()
-        composeRule.onNodeWithText("自動カバー：オン（タップでオフ）").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("メニュー").performClick()
+        composeRule.onNodeWithText("表紙：オン（タップでオフ）").assertIsDisplayed().performClick()
         assertTrue(toggled)
     }
 
@@ -261,7 +260,6 @@ class UiInteractionTest {
                     onMoveToNormal = { normalId = it.id },
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -285,7 +283,6 @@ class UiInteractionTest {
                     onMoveToNormal = {},
                     onMoveToSomedayBox = { boxId = it.id }, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -311,7 +308,6 @@ class UiInteractionTest {
                     onOpenDetail = {}, onDefer = {},
                     onMoveToNormal = {}, onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
-                    onWipe = {}, onAbout = {}, onExport = {},
                 )
             }
         }
@@ -324,19 +320,41 @@ class UiInteractionTest {
     }
 
     @Test
-    fun onboarding_advancesAndFinishes() {
-        var done = false
+    fun onboarding_startWriting_andReplayJustCloses() {
+        var wrote = false
+        var dismissed = false
         composeRule.setContent {
             UroboeTheme {
-                OnboardingScreen(onDone = { done = true })
+                OnboardingScreen(
+                    mode = OnboardingMode.FirstLaunch,
+                    onWrite = { wrote = true },
+                    onDismiss = { dismissed = true },
+                )
             }
         }
         composeRule.onNodeWithText("書くだけでいい").assertIsDisplayed()
-        composeRule.onNodeWithText("つぎへ").performClick()
-        composeRule.onNodeWithText("つぎへ").performClick()
-        composeRule.onNodeWithText("つぎへ").performClick()
-        composeRule.onNodeWithText("はじめる").performClick()
-        assertTrue(done)
+        composeRule.onAllNodesWithText("どのタイプに近い？").assertCountEquals(0)
+        composeRule.onNodeWithText("書いてみる").performClick()
+        assertTrue(wrote)
+        assertTrue(!dismissed)
+    }
+
+    @Test
+    fun firstLaunch_writesAMemoAndReturnsHome() {
+        val context = composeRule.activity
+        context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        val dir = java.io.File(context.cacheDir, "first-launch-${System.nanoTime()}").apply { mkdirs() }
+        val store = MemoStore(dir, context.applicationContext)
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        composeRule.onNodeWithText("書いてみる").performClick()
+        composeRule.onNodeWithText("思いついたことを、ここに").assertIsDisplayed()
+        composeRule.onNodeWithText("戻ると、保存されます。").assertIsDisplayed()
+        composeRule.onNodeWithText("写真", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).performTextInput("牛乳を買う")
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithText("牛乳を買う").assertIsDisplayed()
+        composeRule.onNodeWithText("メニュー").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("新しいメモを書く").assertIsDisplayed()
     }
 
     @Test

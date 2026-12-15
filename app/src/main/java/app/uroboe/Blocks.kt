@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -226,12 +227,12 @@ fun BlocksSection(
             }
         }
         if (onAddPhoto == null || onAddFile == null) {
-            BlockAddButton("ブロックを追加") { type ->
+            BlockAddButton("部品を追加") { type ->
                 if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
             }
         }
         if (blocks.size >= 40) {
-            Text("ブロックは40個までです。今あるものはそのまま残せます。", color = Palette.InkSoft, style = MaterialTheme.typography.bodySmall)
+            Text("部品は40個までです。今あるものは、そのまま残せます。", color = Palette.InkSoft, style = MaterialTheme.typography.bodySmall)
         }
     }
     val pending = blocks.firstOrNull { it.id == blockToDelete }
@@ -287,8 +288,8 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
 }
 
 /**
- * v0.16.0（本人指示）：写真を追加／ファイルを追加／ブロックを追加 を
- * アイコンのみのボタンで一列に並べる。ラベルは読み上げ名（contentDescription）に残す。
+ * 写真・ファイル・部品を足す一列。言葉を添えて、初めての人にも中身が分かるようにする。
+ * 読み上げ名は「写真を追加」など、ボタンに書いてある短い言葉より少し詳しい。
  */
 @Composable
 fun AddActionsRow(
@@ -297,28 +298,40 @@ fun AddActionsRow(
     onAddBlock: (BlockType) -> Unit,
 ) {
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val pad = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+    @Composable
+    fun labeled(icon: ActionIconKind, label: String) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ActionIcon(icon, Palette.Accent)
+            Spacer(Modifier.height(2.dp))
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.Accent)
+        }
+    }
     Row(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         UroboeButton(
             onClick = onAddPhoto,
+            contentPadding = pad,
             modifier = Modifier.weight(1f).semantics { contentDescription = "写真を追加" },
         ) {
-            ActionIcon(ActionIconKind.Photo, Palette.Accent)
+            labeled(ActionIconKind.Photo, "写真")
         }
         UroboeButton(
             onClick = onAddFile,
+            contentPadding = pad,
             modifier = Modifier.weight(1f).semantics { contentDescription = "ファイルを追加" },
         ) {
-            ActionIcon(ActionIconKind.File, Palette.Accent)
+            labeled(ActionIconKind.File, "ファイル")
         }
         Box(Modifier.weight(1f)) {
             UroboeButton(
                 onClick = { menuOpen = true },
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "ブロックを追加" },
+                contentPadding = pad,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "部品を追加" },
             ) {
-                ActionIcon(ActionIconKind.Plus, Palette.Accent)
+                labeled(ActionIconKind.Plus, "部品")
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 for (type in BlockType.entries) {

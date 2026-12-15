@@ -224,13 +224,13 @@ object MemoLogic {
     /** ブロック種の表示名。 */
     fun blockTypeLabel(type: BlockType): String = when (type) {
         BlockType.CHECK -> "チェックボックス"
-        BlockType.TOGGLE -> "トグル"
-        BlockType.TABS -> "タブ切り替え"
+        BlockType.TOGGLE -> "オン／オフ"
+        BlockType.TABS -> "見出しで分ける"
         BlockType.CARD -> "カード"
         BlockType.COUNTER -> "カウンター"
         BlockType.CALENDAR -> "カレンダー"
-        BlockType.CELLS -> "セル（表）"
-        BlockType.PLAYER -> "プレイヤー"
+        BlockType.CELLS -> "表"
+        BlockType.PLAYER -> "音声・動画"
         BlockType.PROGRESS -> "進捗バー"
         BlockType.RATING -> "星の評価"
         BlockType.MEASURE -> "数値の記録"
