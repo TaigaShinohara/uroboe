@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,13 +94,13 @@ object CoverLogic {
 
 @Composable
 fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
-    CoverArt(CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey), modifier)
+    CoverArt(CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey), modifier.sharedCover(memo.id, inDetail = false))
 }
 
 /** v0.14.0：仕様（spec）を直接渡す版。編集画面のプレビューはタイトルを固定して使う。 */
 /** v0.16.0：band=true のときは大きさ・角丸を呼び出し側の modifier に任せる（ヘッダー帯用）。 */
 @Composable
-fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = false) {
+fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = false, thumbnail: Boolean = false) {
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
     // v0.20.1：暗い画面では地を沈め、模様と頭文字を淡い色にする（明るい帯は時刻や電池の白文字を消す）
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -254,10 +255,11 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = fal
         }
         Text(
             spec.glyph,
-            style = MaterialTheme.typography.headlineMedium,
+            style = if (thumbnail) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = ink,
             modifier = Modifier
+                .clearAndSetSemantics {}
                 .align(if (spec.flip) Alignment.BottomEnd else Alignment.BottomStart)
                 .padding(horizontal = 12.dp, vertical = 4.dp),
         )
@@ -292,7 +294,11 @@ fun CoverHeaderBand(
     // v0.20.1：色と模様は coverKey で固定し、頭文字は一覧と同じく今の題名から取る
     val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey)
     Column {
-        PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll)
+        PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll) {
+            if (compact) {
+                CoverArt(spec, Modifier.width(96.dp).height(56.dp).clip(MaterialTheme.shapes.small), band = true, thumbnail = true)
+            }
+        }
         if (!compact) {
             val band = Modifier.fillMaxWidth().height(80.dp)
             if (rememberReduceMotion()) {
@@ -300,6 +306,7 @@ fun CoverHeaderBand(
             } else {
                 AnimatedContent(
                     targetState = spec,
+                    modifier = if (onMenu != null) Modifier.sharedCover(memo.id, inDetail = true) else Modifier,
                     // 本文の編集で頭文字だけ変わったときは再生しない。
                     contentKey = { it.copy(glyph = "") },
                     transitionSpec = {

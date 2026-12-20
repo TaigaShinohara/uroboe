@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 
 /**
@@ -27,9 +28,12 @@ class HomeWidget : AppWidgetProvider() {
             manager.updateAppWidget(ids, views)
         }
 
-        private fun remoteViews(context: Context): RemoteViews {
+        internal fun remoteViews(context: Context): RemoteViews {
             val title = runCatching { headline(context) }.getOrDefault("うろぼえ")
             val views = RemoteViews(context.packageName, R.layout.widget_home)
+            // 最小の高さでもメモの題名を優先する。
+            val largeText = context.resources.configuration.fontScale >= LARGE_FONT_SCALE
+            views.setViewVisibility(R.id.widget_label, if (largeText) View.GONE else View.VISIBLE)
             views.setTextViewText(R.id.widget_title, title)
             val open = PendingIntent.getActivity(
                 context,

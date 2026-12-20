@@ -9,6 +9,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.graphics.luminance
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +51,22 @@ class MaterialThemeTest {
             UroboeTheme(darkTheme = true) {
                 assertEquals(dark.primary, MaterialTheme.colorScheme.primary)
                 assertEquals(dark.surface, MaterialTheme.colorScheme.surface)
+            }
+        }
+    }
+
+    @Test
+    fun readableTextPairsInBothSchemes() {
+        for (scheme in listOf(lightColorScheme(), darkColorScheme(),
+            dynamicLightColorScheme(rule.activity), dynamicDarkColorScheme(rule.activity))) {
+            with(scheme) {
+                for ((text, background) in listOf(onSurface to surface, onSurfaceVariant to surface,
+                    onPrimary to primary, onSecondaryContainer to secondaryContainer, error to surface)) {
+                    val a = text.luminance()
+                    val b = background.luminance()
+                    val ratio = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+                    assertTrue("$text on $background = $ratio", ratio >= 4.5f)
+                }
             }
         }
     }

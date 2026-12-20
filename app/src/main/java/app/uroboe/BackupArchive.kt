@@ -65,6 +65,8 @@ internal object BackupArchive {
                 require(MemoStore.isLocalAttachmentName(name) && name !in files)
                 val size = requireNotNull(expectedFiles[name]) { "Unexpected attachment in the backup" }
                 require(size in 0..MemoLogic.MAX_ATTACHMENT_BYTES)
+                // 復元のために他のキャッシュを消さない。現時点で書き込める空き容量だけを使う。
+                @Suppress("UsableSpace")
                 require(staging.usableSpace > size + FREE_SPACE_MARGIN_BYTES) { "Not enough free space" }
                 val file = File(staging, name)
                 FileOutputStream(file).use { out ->

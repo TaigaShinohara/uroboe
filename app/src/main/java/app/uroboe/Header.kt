@@ -6,14 +6,14 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -33,11 +33,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.layout
@@ -110,34 +109,32 @@ fun HideOnScrollHeader(
         animationSpec = if (rememberReduceMotion()) snap() else MotionTokens.baseFade(),
         label = "headerFraction",
     )
-    Box(modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clipToBounds()
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints.copy(minHeight = 0))
-                    val inset = topInset.roundToPx().coerceAtMost(placeable.height)
-                    val hideable = placeable.height - inset
-                    val height = inset + (hideable * fraction).roundToInt()
-                    layout(placeable.width, height) {
-                        placeable.placeRelative(0, -(hideable * (1f - fraction)).roundToInt())
-                    }
-                },
-            content = content,
-        )
-        // 畳むほど濃くなる紙色の帯。ステータスバーの裏に本文が透けないようにする
-        if (fraction < 1f) {
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .height(topInset)
-                    .graphicsLayer { alpha = 1f - fraction }
-                    .background(MaterialTheme.colorScheme.surface),
-            )
-        }
+    // 非表示時は共有要素の描画レイヤーも破棄し、ステータスバーの余白だけ残す。
+    if (!visible && fraction <= 0f) {
+        Spacer(modifier.fillMaxWidth().height(topInset).background(MaterialTheme.colorScheme.surface))
+        return
     }
+    // 折り畳み中も表紙の絵柄や頭文字をステータスバーの背後に描かない。
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .drawWithContent {
+                val inset = topInset.toPx().coerceAtMost(size.height)
+                if (size.height > inset) {
+                    clipRect(top = inset) { this@drawWithContent.drawContent() }
+                }
+            }
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                val inset = topInset.roundToPx().coerceAtMost(placeable.height)
+                val height = inset + ((placeable.height - inset) * fraction).roundToInt()
+                layout(placeable.width, height) {
+                    if (height > inset) placeable.placeRelative(0, height - placeable.height)
+                }
+            },
+        content = content,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,9 +145,10 @@ fun PlainHeaderBar(
     canUndo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onReroll: (() -> Unit)? = null,
+    preview: @Composable () -> Unit = {},
 ) {
     TopAppBar(
-        title = {},
+        title = preview,
         navigationIcon = {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "前の画面に戻る")

@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -354,14 +356,18 @@ class ScreenshotTest {
                                 createdAt = TestFixtures.NOW,
                                 lastReviewedAt = TestFixtures.NOW,
                             ),
+                            modifier = Modifier.testTag("cover-$i"),
                         )
                     }
                 }
             }
         }
         capture("covers_variety")
-        assertNodeHealthy("旅")
-        assertNodeHealthy("病")
+        // 表紙の描画は画像照合と6枚分の表示領域で確認し、装飾文字は読み上げに混ぜない。
+        titles.indices.forEach { i ->
+            composeRule.onNodeWithTag("cover-$i").assertIsDisplayed()
+            composeRule.onNodeWithText(titles[i].take(1)).assertDoesNotExist()
+        }
     }
 
     /**
@@ -507,5 +513,46 @@ class ScreenshotTest {
             "文字1.3倍ではカードが横に並ばない",
             upper.bottom <= lower.top + 1f || lower.bottom <= upper.top + 1f,
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h360dp-land-320dpi")
+    fun compactDarkDetailAtDoubleFont() {
+        composeRule.setContent {
+            UroboeTheme(darkTheme = true, dynamicColor = false) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                    EditScreen(
+                        memo = TestFixtures.dueMemo(), now = TestFixtures.NOW,
+                        onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {}, onDefer = {},
+                        onComplete = {}, onToggleLowPriority = {}, onRequestDelete = {},
+                    )
+                }
+            }
+        }
+        capture("edit_compact_dark_200")
+        assertDescHealthy("前の画面に戻る")
+        assertDescHealthy("メニューを開く")
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1024dp-h720dp-land-240dpi")
+    fun tabletLargeFont() {
+        composeRule.setContent {
+            AppShell {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                    SingleScreen(
+                        data = StoreData(List(12) { TestFixtures.freshMemo().copy(
+                            id = it.toLong() + 1, body = "メモ ${it + 1}", lowPriority = true,
+                        ) }),
+                        now = TestFixtures.NOW, saveFailed = false,
+                        onOpenDetail = {}, onDefer = {}, onMoveToNormal = {}, onMoveToSomedayBox = {},
+                        onRequestDelete = {}, onWillDo = {}, onComplete = {},
+                    )
+                }
+            }
+        }
+        capture("tablet_large_font")
+        assertNodeHealthy("メモ 1")
     }
 }

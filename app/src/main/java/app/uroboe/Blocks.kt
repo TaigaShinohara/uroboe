@@ -11,6 +11,15 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -278,7 +287,7 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionIcon(ActionIconKind.Plus, MaterialTheme.colorScheme.primary)
+                    ActionIcon(ActionIconKind.Plus, LocalContentColor.current)
                     Spacer(Modifier.width(6.dp))
                     Text(label)
                 }
@@ -467,16 +476,22 @@ private fun RatingBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                     animationSpec = if (reduced) snap() else MotionTokens.firm(),
                     label = "starColor",
                 )
-                IconButton(onClick = { onChange(block.copy(rating = star)) }) {
+                IconButton(
+                    onClick = { onChange(block.copy(rating = star)) },
+                    modifier = Modifier.semantics {
+                        stateDescription = if (block.rating == 0) "未評価" else "現在の評価は5段階中${block.rating}"
+                    },
+                ) {
                     Icon(
                         Icons.Default.Star,
-                        contentDescription = "星$star",
+                        contentDescription = "星${star}に設定",
                         tint = color,
                         modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
                     )
                 }
             }
             if (block.rating > 0) {
+                Text("${block.rating} / 5", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(12.dp))
                 TextButton(onClick = { onChange(block.copy(rating = 0)) }) {
                     Text("クリア", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
@@ -632,7 +647,7 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
             if (block.items.size < 200) onChange(block.copy(items = block.items + CheckItem("")))
         }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ActionIcon(ActionIconKind.Plus, MaterialTheme.colorScheme.primary)
+                ActionIcon(ActionIconKind.Plus, LocalContentColor.current)
                 Spacer(Modifier.width(4.dp))
                 Text("項目を追加", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
@@ -795,6 +810,7 @@ private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     val selected = remember(block.selectedDate) {
@@ -806,7 +822,7 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
     val formatter = remember { DateTimeFormatter.ofPattern("yyyy年M月") }
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", modifier = Modifier.clearAndSetSemantics { contentDescription = "前の月" }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
             ChangingValue(month, Modifier.weight(1f), horizontal = true) { displayed ->
                 Text(
                     displayed.format(formatter),
@@ -815,73 +831,65 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                     textAlign = TextAlign.Center,
                 )
             }
-            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", modifier = Modifier.clearAndSetSemantics { contentDescription = "次の月" }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
         }
-        Row(Modifier.fillMaxWidth()) {
-            // v0.14.0：曜日にも色を付ける（日＝橙、土＝紫、その他＝薄インク）
-            listOf("日", "月", "火", "水", "木", "金", "土").forEachIndexed { i, dow ->
-                Text(
-                    dow,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when (i) {
-                        0 -> MaterialTheme.colorScheme.error
-                        6 -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        val firstDay = month.atDay(1)
-        // 日曜始まり：DayOfWeek は月=1..日=7 なので日曜は 0 へ寄せる
-        val leadBlanks = firstDay.dayOfWeek.value % 7
-        val days = (1..month.lengthOfMonth()).toList()
-        val cells: List<Int?> = List(leadBlanks) { null } + days
-        cells.chunked(7).forEach { week ->
-            Row(Modifier.fillMaxWidth()) {
-                for (cell in week) {
-                    if (cell == null) {
-                        Spacer(Modifier.weight(1f).height(48.dp))
-                    } else {
-                        val date = month.atDay(cell)
-                        val isSel = date == selected
-                        val isToday = date == LocalDate.now()
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .padding(2.dp)
-                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                                .clickable {
-                                    onChange(block.copy(selectedDate = date.toString()))
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    "$cell",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (isSel || isToday) FontWeight.Bold else FontWeight.Normal,
-                                )
-                                // v0.14.0：今日には小さい丸印を付けて見つけやすく
-                                if (isToday) {
-                                    Box(
-                                        Modifier
-                                            .size(5.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary),
-                                    )
+        val today = LocalDate.now()
+        val weekdays = listOf("日", "月", "火", "水", "木", "金", "土")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val minCell = maxOf(48.dp, 32.dp * LocalDensity.current.fontScale)
+            val compact = maxWidth < minCell * 7
+            val columns = if (compact) (maxWidth / minCell).toInt().coerceIn(1, 6) else 7
+            val first = month.atDay(1)
+            val blanks = if (compact) 0 else first.dayOfWeek.value % 7
+            Column {
+                if (!compact) {
+                    Row(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+                        for (day in weekdays) {
+                            Text(day, Modifier.weight(1f), textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                val total = blanks + month.lengthOfMonth()
+                for (start in 0 until total step columns) {
+                    Row(Modifier.fillMaxWidth()) {
+                        repeat(columns) { column ->
+                            val day = start + column - blanks + 1
+                            if (day !in 1..month.lengthOfMonth()) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                val date = month.atDay(day)
+                                val weekday = weekdays[date.dayOfWeek.value % 7]
+                                val chosen = date == selected
+                                val label = "${date.year}年${date.monthValue}月${day}日${weekday}曜日" +
+                                    if (date == today) "、今日" else ""
+                                Column(
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .background(if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                                        .selectable(chosen, role = Role.RadioButton) {
+                                            onChange(block.copy(selectedDate = date.toString()))
+                                        }
+                                        .semantics { contentDescription = label },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    val color = when {
+                                        chosen -> MaterialTheme.colorScheme.onPrimary
+                                        date.dayOfWeek.value == 7 -> MaterialTheme.colorScheme.error
+                                        date.dayOfWeek.value == 6 -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                    Text(day.toString(), Modifier.clearAndSetSemantics {}, color = color,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    if (compact) Text(weekday, Modifier.clearAndSetSemantics {}, color = color,
+                                        style = MaterialTheme.typography.labelSmall)
+                                    if (date == today) Box(Modifier.size(5.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape).background(color))
                                 }
                             }
                         }
                     }
-                }
-                if (week.size < 7) {
-                    repeat(7 - week.size) { Spacer(Modifier.weight(1f).height(48.dp)) }
                 }
             }
         }
@@ -907,50 +915,57 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     val rows = block.cells
     val cols = rows.maxOfOrNull { it.size } ?: 0
     Column {
-        rows.forEachIndexed { r, row ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                row.forEachIndexed { c, cell ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .padding(vertical = 2.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val tableWidth = maxOf(maxWidth, 96.dp * cols + if (rows.size > 1) 52.dp else 0.dp)
+            Column(Modifier.horizontalScroll(rememberScrollState()).width(tableWidth)) {
+                rows.forEachIndexed { r, row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BlockTextField(
-                            value = cell,
-                            placeholder = "",
-                            onChange = { v ->
-                                onChange(block.copy(cells = rows.mapIndexed { ri, rrow ->
-                                    if (ri == r) rrow.mapIndexed { ci, cv -> if (ci == c) v else cv } else rrow
-                                }))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-                // v0.14.0：行ごとの削除（末尾までスクロールしなくても消せる）
-                if (rows.size > 1) {
-                    IconButton(onClick = {
-                        onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
-                    }) {
-                        Icon(Icons.Default.Close, "この行を削除")
+                        row.forEachIndexed { c, cell ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 2.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                BlockTextField(
+                                    value = cell,
+                                    placeholder = "",
+                                    onChange = { v ->
+                                        onChange(block.copy(cells = rows.mapIndexed { ri, rrow ->
+                                            if (ri == r) rrow.mapIndexed { ci, cv -> if (ci == c) v else cv } else rrow
+                                        }))
+                                    },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .semantics { contentDescription = "${r + 1}行${c + 1}列" },
+                                )
+                            }
+                        }
+                        // v0.14.0：行ごとの削除（末尾までスクロールしなくても消せる）
+                        if (rows.size > 1) {
+                            IconButton(onClick = {
+                                onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
+                            }) {
+                                Icon(Icons.Default.Close, "${r + 1}行目を削除")
+                            }
+                        }
                     }
                 }
             }
         }
-        Row {
+        FlowRow {
             if (rows.size < 8) {
                 TextButton(onClick = {
                     onChange(block.copy(cells = rows + listOf(List(cols.coerceAtLeast(1)) { "" })))
@@ -994,7 +1009,7 @@ private fun PlayerBlockEditor(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionIcon(ActionIconKind.File, MaterialTheme.colorScheme.primary)
+                    ActionIcon(ActionIconKind.File, LocalContentColor.current)
                     Spacer(Modifier.width(6.dp))
                     Text("音声・動画ファイルを選ぶ")
                 }
@@ -1022,7 +1037,7 @@ private fun PlayerBlockEditor(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ActionIcon(ActionIconKind.BlockPlay, MaterialTheme.colorScheme.primary)
+                        ActionIcon(ActionIconKind.BlockPlay, LocalContentColor.current)
                         Spacer(Modifier.width(6.dp))
                         Text("開いて再生する")
                     }
