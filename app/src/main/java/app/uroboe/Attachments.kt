@@ -21,14 +21,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,13 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** v0.9.0：ファイルサイズの短い表記。 */
 fun sizeLabel(bytes: Long): String = when {
@@ -158,8 +156,8 @@ fun HomeAttachmentPreview(
                 Modifier
                     .fillMaxWidth()
                     .height(84.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Palette.Line),
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Image(
                     bitmap = thumbBitmap.asImageBitmap(),
@@ -173,14 +171,14 @@ fun HomeAttachmentPreview(
                         Modifier
                             .align(Alignment.BottomStart)
                             .padding(6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Palette.Ink)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurface)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             "▶ 動画",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Palette.Paper,
+                            color = MaterialTheme.colorScheme.surface,
                         )
                     }
                 }
@@ -189,14 +187,14 @@ fun HomeAttachmentPreview(
                         Modifier
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Palette.Ink)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurface)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             "＋${memo.attachments.size - 1}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Palette.Paper,
+                            color = MaterialTheme.colorScheme.surface,
                         )
                     }
                 }
@@ -210,7 +208,7 @@ fun HomeAttachmentPreview(
             val first = memo.attachments.first()
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
@@ -246,7 +244,7 @@ fun AttachmentEditorList(
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { onOpen(att) }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -259,7 +257,7 @@ fun AttachmentEditorList(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = att.fileName,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                            modifier = Modifier.size(44.dp).clip(MaterialTheme.shapes.small),
                         )
                         Spacer(Modifier.width(10.dp))
                     }
@@ -279,7 +277,7 @@ fun AttachmentEditorList(
                     )
                 }
                 TextButton(onClick = { pendingRemoval = att }) {
-                    Text("外す", color = Palette.Orange)
+                    Text("外す", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -293,7 +291,7 @@ fun AttachmentEditorList(
                 UroboeButton(onClick = {
                     pendingRemoval = null
                     onRemove(target)
-                }, kind = UroboeButtonKind.Danger) { Text("外す", fontWeight = FontWeight.Bold) }
+                }, kind = UroboeButtonKind.Danger) { Text("外す") }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemoval = null }) { Text("やめる") }

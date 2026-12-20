@@ -5,21 +5,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -27,7 +29,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /**
  * 実機なし検証の標準（2026-11-23）：主要画面を JVM 上で描画し、
@@ -51,8 +52,8 @@ class ScreenshotTest {
     /** 実アプリ（MainActivity）と同じテーマと紙背景を再現する（v0.6.0：UroboeTheme が正本） */
     @Composable
     private fun AppShell(content: @Composable () -> Unit) {
-        UroboeTheme {
-            Box(Modifier.fillMaxSize().background(Palette.Paper)) { content() }
+        UroboeTheme(dynamicColor = false) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) { content() }
         }
     }
 
@@ -170,16 +171,12 @@ class ScreenshotTest {
         assertNodeHealthy("まだメモがありません")
     }
 
-    /**
-     * v0.8.0（M3 Expressive 試行②）：モーフィング型ローディング指標が
-     * 潰れずに描画されること（形の画素ではなく、48dp の描画領域で判定する）。
-     */
     @Test
     fun expressive_loadingIndicator() {
         composeRule.setContent {
             AppShell {
                 Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    MorphingLoadingIndicator()
+                    LoadingIndicator()
                 }
             }
         }
@@ -255,7 +252,7 @@ class ScreenshotTest {
         // 実シートは別ウィンドウ描画で撮影できないため、行そのもの（実物の MenuActionRow）を並べて撮る。
         // シートが開いて操作できること自体は UiInteractionTest が担保する。
         composeRule.setContent {
-            UroboeTheme {
+            UroboeTheme(dynamicColor = false) {
                 androidx.compose.material3.Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = androidx.compose.material3.MaterialTheme.colorScheme.surface,
@@ -454,10 +451,10 @@ class ScreenshotTest {
             .edit().putBoolean("onboarded", true).commit()
         val dir = java.io.File(context.cacheDir, "empty-chrome-${System.nanoTime()}").apply { mkdirs() }
         val store = MemoStore(dir, context.applicationContext)
-        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        composeRule.setContent { UroboeTheme(dynamicColor = false) { UroboeApp(store) } }
         capture("home_empty_chrome")
         assertNodeHealthy("まだメモがありません")
-        assertNodeHealthy("メニュー")
+        assertDescHealthy("メニュー")
         assertDescHealthy("新しいメモを書く")
     }
 
@@ -465,8 +462,8 @@ class ScreenshotTest {
     fun home_dark_somedayPrompt() {
         val prompt = TestFixtures.somedayMemo()
         composeRule.setContent {
-            UroboeTheme(darkTheme = true) {
-                Box(Modifier.fillMaxSize().background(Palette.Paper)) {
+            UroboeTheme(darkTheme = true, dynamicColor = false) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     SingleScreen(
                         data = StoreData(TestFixtures.sampleMemos()),
                         now = TestFixtures.NOW,

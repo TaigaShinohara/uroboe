@@ -4,47 +4,46 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.Stable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /**
@@ -135,66 +134,41 @@ fun HideOnScrollHeader(
                     .fillMaxWidth()
                     .height(topInset)
                     .graphicsLayer { alpha = 1f - fraction }
-                    .background(Palette.Paper),
+                    .background(MaterialTheme.colorScheme.surface),
             )
         }
     }
 }
 
-/** 「↩ 戻す」ボタン（ヘッダーに置く）。 */
-@Composable
-fun HeaderUndoButton(canUndo: Boolean, onUndo: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (canUndo) Palette.AccentBg else Palette.SomedayCard)
-            .border(1.dp, Palette.Line, RoundedCornerShape(999.dp))
-            .clickable(enabled = canUndo, onClick = onUndo)
-            .semantics { contentDescription = "編集を1つ元に戻す" }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-    ) {
-        // v0.20.1：ヘッダーの部品は固定寸法なので、拡大は1.3倍で止める（隣のボタンに迫らないように）
-        val density = LocalDensity.current
-        Text(
-            "↩ 戻す",
-            fontSize = 12.5.sp * (density.fontScale.coerceAtMost(1.3f) / density.fontScale),
-            lineHeight = 26.sp * (density.fontScale.coerceAtMost(1.3f) / density.fontScale),
-            fontWeight = FontWeight.Bold,
-            color = if (canUndo) Palette.Accent else Palette.InkSoft.copy(alpha = 0.45f),
-        )
-    }
-}
-
-/** メニュー（ハンバーガー）ボタン。 */
-@Composable
-fun HeaderMenuButton(onClick: () -> Unit) {
-    UroboeChip(contentDescription = "メニューを開く", onClick = onClick) {
-        ActionIcon(ActionIconKind.Menu, Palette.Accent)
-    }
-}
-
-/** カバーが無いメモのヘッダー：紙色の地に、戻る／戻す／メニュー。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlainHeaderBar(
     onBack: () -> Unit,
-    onMenu: () -> Unit,
-    canUndo: Boolean,
-    onUndo: () -> Unit,
+    onMenu: (() -> Unit)? = null,
+    canUndo: Boolean = false,
+    onUndo: (() -> Unit)? = null,
+    onReroll: (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(Palette.Paper)
-            .padding(top = headerTopInset())
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        UroboeChip(contentDescription = "前の画面に戻る", onClick = onBack) {
-            Text("←", fontSize = 20.sp, color = Palette.InkSoft)
-        }
-        Spacer(Modifier.weight(1f))
-        HeaderUndoButton(canUndo, onUndo)
-        Spacer(Modifier.width(8.dp))
-        HeaderMenuButton(onMenu)
-    }
+    TopAppBar(
+        title = {},
+        navigationIcon = {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "前の画面に戻る")
+            }
+        },
+        actions = {
+            if (onUndo != null) {
+                TextButton(
+                    enabled = canUndo,
+                    onClick = onUndo,
+                    modifier = Modifier.semantics { contentDescription = "編集を1つ元に戻す" },
+                ) { Text("戻す") }
+            }
+            if (onMenu != null) {
+                IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, "メニューを開く") }
+            } else if (onReroll != null) {
+                IconButton(onClick = onReroll) { Icon(Icons.Default.Refresh, "別のデザインにする") }
+            }
+        },
+    )
 }

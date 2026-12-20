@@ -10,28 +10,34 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,33 +45,30 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import kotlinx.coroutines.delay
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 /** v0.9.0：ホームのカードに出すブロック要約チップ（最大3つ）。 */
 @Composable
@@ -78,14 +81,14 @@ fun BlockSummaryChips(memo: Memo) {
         for (block in memo.blocks.take(3)) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Palette.AccentBg)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
                     block.summary,
                     style = MaterialTheme.typography.labelMedium,
-                    color = Palette.Accent,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                 )
             }
@@ -94,16 +97,13 @@ fun BlockSummaryChips(memo: Memo) {
             Text(
                 "＋${memo.blocks.size - 3}",
                 style = MaterialTheme.typography.labelMedium,
-                color = Palette.InkSoft,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
     }
 }
 
-// v0.19.0：ダークモードで色が固定されないよう、読む時点の Palette を引く getter にする
-private val blockFieldStyle get() = TextStyle(fontSize = 15.sp, color = Palette.Ink, lineHeight = 22.sp)
-private val blockHintColor get() = Palette.InkSoft
 
 @Composable
 private fun BlockTextField(
@@ -116,12 +116,13 @@ private fun BlockTextField(
     BasicTextField(
         value = value,
         onValueChange = { onChange(it.take(500)) },
-        textStyle = if (bold) blockFieldStyle.copy(fontWeight = FontWeight.Bold) else blockFieldStyle,
-        cursorBrush = SolidColor(Palette.Accent),
+        textStyle = (if (bold) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge)
+            .copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         modifier = modifier,
         decorationBox = { inner ->
             if (value.isEmpty()) {
-                Text(placeholder, fontSize = 15.sp, color = blockHintColor)
+                Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             inner()
         },
@@ -150,30 +151,24 @@ private fun BlockShell(
     onDelete: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Palette.CardWhite)
-            .border(1.dp, Palette.Line, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(blockIconKind(block.type), Palette.Accent)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                MemoLogic.blockTypeLabel(block.type),
-                style = MaterialTheme.typography.titleSmall,
-                color = Palette.Accent,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onDelete) {
-                Text("削除", color = Palette.Orange, fontSize = 12.5.sp)
+    OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(blockIconKind(block.type), MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    MemoLogic.blockTypeLabel(block.type),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onDelete) {
+                    Text("削除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
+            Spacer(Modifier.height(6.dp))
+            content()
         }
-        Spacer(Modifier.height(6.dp))
-        content()
     }
 }
 
@@ -232,7 +227,7 @@ fun BlocksSection(
             }
         }
         if (blocks.size >= 40) {
-            Text("部品は40個までです。今あるものは、そのまま残せます。", color = Palette.InkSoft, style = MaterialTheme.typography.bodySmall)
+            Text("部品は40個までです。今あるものは、そのまま残せます。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
     val pending = blocks.firstOrNull { it.id == blockToDelete }
@@ -258,9 +253,9 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionIcon(ActionIconKind.Plus, Palette.InkSoft)
+                    ActionIcon(ActionIconKind.Plus, MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(6.dp))
-                    Text(label, color = Palette.InkSoft, fontSize = 13.sp)
+                    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                 }
             }
         } else {
@@ -269,9 +264,9 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionIcon(ActionIconKind.Plus, Palette.Accent)
+                    ActionIcon(ActionIconKind.Plus, MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(6.dp))
-                    Text(label, color = Palette.Accent)
+                    Text(label)
                 }
             }
         }
@@ -279,7 +274,7 @@ internal fun BlockAddButton(label: String, plain: Boolean = false, onAdd: (Block
             for (type in BlockType.entries) {
                 DropdownMenuItem(
                     text = { Text(MemoLogic.blockTypeLabel(type)) },
-                    leadingIcon = { ActionIcon(blockIconKind(type), Palette.Accent) },
+                    leadingIcon = { ActionIcon(blockIconKind(type), MaterialTheme.colorScheme.primary) },
                     onClick = { menuOpen = false; onAdd(type) },
                 )
             }
@@ -302,9 +297,9 @@ fun AddActionsRow(
     @Composable
     fun labeled(icon: ActionIconKind, label: String) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ActionIcon(icon, Palette.Accent)
+            ActionIcon(icon, LocalContentColor.current)
             Spacer(Modifier.height(2.dp))
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.Accent)
+            Text(label)
         }
     }
     Row(
@@ -337,7 +332,7 @@ fun AddActionsRow(
                 for (type in BlockType.entries) {
                     DropdownMenuItem(
                         text = { Text(MemoLogic.blockTypeLabel(type)) },
-                        leadingIcon = { ActionIcon(blockIconKind(type), Palette.Accent) },
+                        leadingIcon = { ActionIcon(blockIconKind(type), MaterialTheme.colorScheme.primary) },
                         onClick = { menuOpen = false; onAddBlock(type) },
                     )
                 }
@@ -352,7 +347,7 @@ private fun ConfirmBlockRemoval(title: String, onDismiss: () -> Unit, onConfirm:
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text("中に書いた内容も削除されます。") },
-        confirmButton = { UroboeButton(onClick = onConfirm, kind = UroboeButtonKind.Danger) { Text("削除する", fontWeight = FontWeight.Bold) } },
+        confirmButton = { UroboeButton(onClick = onConfirm, kind = UroboeButtonKind.Danger) { Text("削除する") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
     )
 }
@@ -383,6 +378,7 @@ private fun BlockEditor(
 
 /** v0.15.0：進捗バー（0〜100%）。 */
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun ProgressBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     Column {
         BlockTextField(
@@ -401,34 +397,24 @@ private fun ProgressBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
             Spacer(Modifier.width(10.dp))
             Text(
                 "${block.progress}%",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = Palette.Accent,
-                modifier = Modifier.width(64.dp),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.End,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (step in listOf(0, 25, 50, 75, 100)) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (block.progress == step) Palette.Accent else Palette.AccentBg)
-                        .clickable { onChange(block.copy(progress = step)) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        "$step%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (block.progress == step) Palette.CardWhite else Palette.Accent,
-                    )
-                }
+                FilterChip(
+                    selected = block.progress == step,
+                    onClick = { onChange(block.copy(progress = step)) },
+                    label = { Text("$step%") },
+                )
             }
             if (block.progress == 100) {
                 Text(
                     "完了！",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Palette.Accent,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp),
                 )
             }
@@ -438,6 +424,7 @@ private fun ProgressBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
 
 /** v0.15.0：星の評価（★1〜5）。 */
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun RatingBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     Column {
         BlockTextField(
@@ -446,33 +433,25 @@ private fun RatingBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
             onChange = { onChange(block.copy(title = it)) },
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        FlowRow {
             for (star in 1..5) {
-                val filled = star <= block.rating
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { onChange(block.copy(rating = star)) }
-                        .semantics { contentDescription = "星$star" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (filled) "★" else "☆",
-                        fontSize = 30.sp,
-                        color = if (filled) Palette.Orange else Palette.InkSoft,
+                IconButton(onClick = { onChange(block.copy(rating = star)) }) {
+                    Icon(
+                        Icons.Default.Star,
+                        contentDescription = "星$star",
+                        tint = if (star <= block.rating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                     )
                 }
             }
             if (block.rating > 0) {
                 TextButton(onClick = { onChange(block.copy(rating = 0)) }) {
-                    Text("クリア", color = Palette.InkSoft, fontSize = 12.5.sp)
+                    Text("クリア", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             } else {
                 Text(
                     "星をタップで評価",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Palette.InkSoft,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -495,9 +474,9 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
             Box(
                 Modifier
                     .width(76.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, Palette.Line, RoundedCornerShape(8.dp))
-                    .background(Palette.Paper)
+                    .clip(MaterialTheme.shapes.small)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 BlockTextField(
@@ -517,15 +496,14 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
             ) {
                 Text(
                     MemoLogic.formatMeasure(latest),
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Palette.Accent,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary,
                 )
                 if (block.unit.isNotBlank()) {
                     Text(
                         " ${block.unit}",
-                        fontSize = 15.sp,
-                        color = Palette.InkSoft,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 2.dp),
                     )
                 }
@@ -539,7 +517,7 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
                     Text(
                         deltaText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Palette.InkSoft,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 10.dp),
                     )
                 }
@@ -548,7 +526,7 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
                 Text(
                     "これまで：" + block.measureValues.takeLast(5).joinToString(" → ") { MemoLogic.formatMeasure(it) },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Palette.InkSoft,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -557,45 +535,30 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 8.dp),
         ) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, Palette.Line, RoundedCornerShape(8.dp))
-                    .background(Palette.Paper)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            ) {
-                BasicTextField(
-                    value = input,
-                    onValueChange = { v -> input = v.filter { it.isDigit() || it == '.' || it == '-' }.take(12) },
-                    textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink),
-                    cursorBrush = SolidColor(Palette.Accent),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    decorationBox = { inner ->
-                        if (input.isEmpty()) {
-                            Text("数値を入力", fontSize = 15.sp, color = blockHintColor)
-                        }
-                        inner()
-                    },
-                )
-            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { v -> input = v.filter { it.isDigit() || it == '.' || it == '-' }.take(12) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                ),
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("数値を入力") },
+            )
             Spacer(Modifier.width(8.dp))
             UroboeButton(onClick = {
                 val v = input.toDoubleOrNull() ?: return@UroboeButton
                 onChange(block.copy(measureValues = (block.measureValues + v).takeLast(50)))
                 input = ""
             }) {
-                Text("記録する", color = Palette.Accent)
+                Text("記録する")
             }
         }
         if (block.measureValues.isNotEmpty()) {
             TextButton(onClick = {
                 onChange(block.copy(measureValues = block.measureValues.dropLast(1)))
             }) {
-                Text("最後の記録を消す", color = Palette.InkSoft, fontSize = 12.5.sp)
+                Text("最後の記録を消す", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -613,7 +576,7 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                             if (i == index) it.copy(checked = checked) else it
                         }))
                     },
-                    colors = CheckboxDefaults.colors(checkedColor = Palette.Accent),
+
                 )
                 BlockTextField(
                     value = item.text,
@@ -625,18 +588,10 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                     },
                     modifier = Modifier.weight(1f),
                 )
-                // v0.14.0：消す場所を大きく（40dp）して押しやすく
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
-                        }
-                        .semantics { contentDescription = "この項目を削除" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("×", color = Palette.InkSoft, fontSize = 18.sp)
+                IconButton(onClick = {
+                    onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
+                }) {
+                    Icon(Icons.Default.Close, "この項目を削除")
                 }
             }
         }
@@ -644,9 +599,9 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
             if (block.items.size < 200) onChange(block.copy(items = block.items + CheckItem("")))
         }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ActionIcon(ActionIconKind.Plus, Palette.Accent)
+                ActionIcon(ActionIconKind.Plus, MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(4.dp))
-                Text("項目を追加", color = Palette.Accent, fontSize = 13.sp)
+                Text("項目を追加", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -665,16 +620,13 @@ private fun ToggleBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
         Switch(
             checked = block.switchOn,
             onCheckedChange = { onChange(block.copy(switchOn = it)) },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Palette.CardWhite,
-                checkedTrackColor = Palette.Accent,
-            ),
+
         )
         Spacer(Modifier.width(6.dp))
         Text(
             if (block.switchOn) "ON" else "OFF",
             style = MaterialTheme.typography.labelLarge,
-            color = if (block.switchOn) Palette.Accent else Palette.InkSoft,
+            color = if (block.switchOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -691,37 +643,19 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
         ) {
             block.tabs.forEachIndexed { index, tab ->
                 val isSel = index == selected
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (isSel) Palette.Accent else Palette.AccentBg)
-                        .selectable(selected = isSel, role = Role.Tab) { onChange(block.copy(selectedTab = index)) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        tab.title.ifBlank { "タブ${index + 1}" },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isSel) Palette.CardWhite else Palette.Accent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                FilterChip(
+                    selected = isSel,
+                    onClick = { onChange(block.copy(selectedTab = index)) },
+                    label = { Text(tab.title.ifBlank { "タブ${index + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
             }
             if (block.tabs.size < 5) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Palette.AccentBg)
-                        .clickable {
-                            onChange(block.copy(
-                                tabs = block.tabs + TabItem("タブ${block.tabs.size + 1}"),
-                                selectedTab = block.tabs.size,
-                            ))
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("＋ タブ", style = MaterialTheme.typography.labelLarge, color = Palette.Accent)
-                }
+                TextButton(onClick = {
+                    onChange(block.copy(
+                        tabs = block.tabs + TabItem("タブ${block.tabs.size + 1}"),
+                        selectedTab = block.tabs.size,
+                    ))
+                }) { Text("＋ タブ") }
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -750,7 +684,7 @@ private fun TabsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             if (block.tabs.size > 1) {
-                TextButton(onClick = { pendingTab = selected }) { Text("このタブを削除", color = Palette.Orange, fontSize = 12.5.sp) }
+                TextButton(onClick = { pendingTab = selected }) { Text("このタブを削除", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }
@@ -773,8 +707,8 @@ private fun CardBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Palette.AccentBg)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(12.dp),
     ) {
         BlockTextField(
@@ -796,17 +730,8 @@ private fun CardBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
 
 @Composable
 private fun CounterStepButton(icon: ActionIconKind, label: String, onClick: () -> Unit) {
-    // v0.14.0：四角いボタンから、押す場所が分かりやすい丸ボタン（44dp）へ
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(Palette.AccentBg)
-            .clickable { onClick() }
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        ActionIcon(icon, Palette.Accent)
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+        ActionIcon(icon, LocalContentColor.current)
     }
 }
 
@@ -825,11 +750,9 @@ private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
         }
         Text(
             "${block.count}",
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = Palette.Accent,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(64.dp),
         )
         CounterStepButton(ActionIconKind.Plus, "増やす") {
             onChange(block.copy(count = (block.count + 1).coerceAtMost(9999)))
@@ -848,15 +771,15 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
     val formatter = remember { DateTimeFormatter.ofPattern("yyyy年M月") }
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", fontSize = 20.sp, color = Palette.Accent) }
+            TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
             Text(
                 month.format(formatter),
                 style = MaterialTheme.typography.titleMedium,
-                color = Palette.Ink,
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", fontSize = 20.sp, color = Palette.Accent) }
+            TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
         }
         Row(Modifier.fillMaxWidth()) {
             // v0.14.0：曜日にも色を付ける（日＝橙、土＝紫、その他＝薄インク）
@@ -865,9 +788,9 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                     dow,
                     style = MaterialTheme.typography.bodySmall,
                     color = when (i) {
-                        0 -> Palette.Orange
-                        6 -> Palette.Accent
-                        else -> Palette.InkSoft
+                        0 -> MaterialTheme.colorScheme.error
+                        6 -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
@@ -894,8 +817,8 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                                 .weight(1f)
                                 .height(48.dp)
                                 .padding(2.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (isSel) Palette.Accent else Palette.Paper)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
                                 .clickable {
                                     onChange(block.copy(selectedDate = date.toString()))
                                 },
@@ -905,7 +828,7 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                                 Text(
                                     "$cell",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isSel) Palette.CardWhite else Palette.Ink,
+                                    color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                     fontWeight = if (isSel || isToday) FontWeight.Bold else FontWeight.Normal,
                                 )
                                 // v0.14.0：今日には小さい丸印を付けて見つけやすく
@@ -913,8 +836,8 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                                     Box(
                                         Modifier
                                             .size(5.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(if (isSel) Palette.CardWhite else Palette.Accent),
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary),
                                     )
                                 }
                             }
@@ -931,18 +854,18 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                 Text(
                     "選んだ日：${selected.year}/${selected.monthValue}/${selected.dayOfMonth}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Palette.Accent,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { onChange(block.copy(selectedDate = null)) }) {
-                    Text("外す", color = Palette.Orange, fontSize = 12.5.sp)
+                    Text("外す", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         } else {
             Text(
                 "日をタップすると、その日を選べます",
                 style = MaterialTheme.typography.bodySmall,
-                color = Palette.InkSoft,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -964,9 +887,9 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                         Modifier
                             .weight(1f)
                             .padding(vertical = 2.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, Palette.Line, RoundedCornerShape(6.dp))
-                            .background(Palette.Paper)
+                            .clip(MaterialTheme.shapes.small)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.surface)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                     ) {
                         BlockTextField(
@@ -983,17 +906,10 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 }
                 // v0.14.0：行ごとの削除（末尾までスクロールしなくても消せる）
                 if (rows.size > 1) {
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
-                            }
-                            .semantics { contentDescription = "この行を削除" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("×", color = Palette.InkSoft, fontSize = 16.sp)
+                    IconButton(onClick = {
+                        onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
+                    }) {
+                        Icon(Icons.Default.Close, "この行を削除")
                     }
                 }
             }
@@ -1002,17 +918,17 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
             if (rows.size < 8) {
                 TextButton(onClick = {
                     onChange(block.copy(cells = rows + listOf(List(cols.coerceAtLeast(1)) { "" })))
-                }) { Text("＋ 行", color = Palette.Accent, fontSize = 13.sp) }
+                }) { Text("＋ 行", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
             }
             if (cols in 1..3) {
                 TextButton(onClick = {
                     onChange(block.copy(cells = rows.map { it + "" }))
-                }) { Text("＋ 列", color = Palette.Accent, fontSize = 13.sp) }
+                }) { Text("＋ 列", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
             }
             if (rows.size > 1) {
                 TextButton(onClick = {
                     onChange(block.copy(cells = rows.dropLast(1)))
-                }) { Text("− 行", color = Palette.InkSoft, fontSize = 13.sp) }
+                }) { Text("− 行", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge) }
             }
         }
     }
@@ -1042,21 +958,21 @@ private fun PlayerBlockEditor(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionIcon(ActionIconKind.File, Palette.Accent)
+                    ActionIcon(ActionIconKind.File, MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(6.dp))
-                    Text("音声・動画ファイルを選ぶ", color = Palette.Accent)
+                    Text("音声・動画ファイルを選ぶ")
                 }
             }
             Text(
                 "選んだファイルは添付としてこのメモに保存されます",
                 style = MaterialTheme.typography.bodySmall,
-                color = Palette.InkSoft,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Text(
                 attachment.fileName,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Palette.Ink,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1070,14 +986,14 @@ private fun PlayerBlockEditor(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ActionIcon(ActionIconKind.BlockPlay, Palette.Accent)
+                        ActionIcon(ActionIconKind.BlockPlay, MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(6.dp))
-                        Text("開いて再生する", color = Palette.Accent)
+                        Text("開いて再生する")
                     }
                 }
             }
             TextButton(onClick = { onPickPlayerMedia(block.id) }) {
-                Text("別のファイルに変える", color = Palette.InkSoft, fontSize = 12.5.sp)
+                Text("別のファイルに変える", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -1146,7 +1062,7 @@ private fun AudioPlayerControls(file: File) {
         return "%d:%02d".format(s / 60, s % 60)
     }
     if (failed) {
-        Text("この音声を再生できませんでした", color = Palette.Orange)
+        Text("この音声を再生できませんでした", color = MaterialTheme.colorScheme.error)
         return
     }
     val label = if (playing) "一時停止" else "再生"
@@ -1162,7 +1078,7 @@ private fun AudioPlayerControls(file: File) {
             enabled = player != null,
             modifier = Modifier.semantics { contentDescription = label },
         ) {
-            Text(if (playing) "❚❚" else "▶", fontSize = 16.sp)
+            Text(if (playing) "❚❚" else "▶", style = MaterialTheme.typography.bodyLarge)
         }
         Spacer(Modifier.width(10.dp))
         Slider(
@@ -1182,7 +1098,7 @@ private fun AudioPlayerControls(file: File) {
         Text(
             "${fmt(positionMs)} / ${fmt(durationMs)}",
             style = MaterialTheme.typography.bodySmall,
-            color = Palette.InkSoft,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1210,7 +1126,7 @@ private fun VideoPlayerView(file: File) {
         }
     }
     if (failed) {
-        Text("この動画を再生できませんでした", color = Palette.Orange)
+        Text("この動画を再生できませんでした", color = MaterialTheme.colorScheme.error)
         return
     }
     key(file.absolutePath) {
@@ -1235,7 +1151,7 @@ private fun VideoPlayerView(file: File) {
                     view.stopPlayback()
                 }
             },
-            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Ink),
+            modifier = Modifier.fillMaxWidth().height(210.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.onSurface),
         )
     }
 }

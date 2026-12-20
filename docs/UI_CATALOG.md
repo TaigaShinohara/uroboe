@@ -1,8 +1,21 @@
-# うろぼえ UIカタログ 2.0（v0.4.1 正本）
+# うろぼえ UI カタログ
 
-新規パーツを作る前にここを探し、流用を基本とする。新規は狙いを添えて登録して初めて完了。
+| 場面 | Material 3 の部品 | 使い方 |
+|---|---|---|
+| ホーム | TopAppBar、IconButton、DropdownMenu、TextField | 検索とメニューを右上に置く |
+| メモ一覧 | Card、ExtendedFloatingActionButton | タップで詳細、長押しで操作、右下から新規作成 |
+| 再会・いつかやる？ | Button、TextButton | 画面幅に応じて折り返す |
+| 書く・開く | TopAppBar、OutlinedTextField | 表紙の有無にかかわらず戻る位置を固定する |
+| 詳細の状態変更 | Button、FilledTonalButton、OutlinedButton、TextButton | 主操作、補助、保留、削除で使い分ける |
+| 部品 | OutlinedCard、Checkbox、Switch、Slider、FilterChip、FilledTonalIconButton | 表やチェック項目のインライン編集では BasicTextField にテーマの文字と色を渡す |
+| メニュー・確認 | ModalBottomSheet、ListItem、AlertDialog | 各操作の結果を補足し、削除前に確認する |
+| 通知・読み込み | Snackbar、CircularProgressIndicator | 取り消し操作と読み上げ名を維持する |
 
-## 現行パーツ一覧（v0.4.1）
+## 旧版の記録
+
+以下は変更の経緯。現在の配色・部品は上表と [デザイン方針](ART_DIRECTION.md) に従う。
+
+### パーツ一覧（v0.4.1）
 
 | # | パーツ | 役割／使う場面 | 狙い |
 |---|---|---|---|
