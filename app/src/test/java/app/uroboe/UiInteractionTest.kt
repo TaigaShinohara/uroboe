@@ -11,6 +11,16 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
@@ -62,12 +72,13 @@ class UiInteractionTest {
     @Test
     @Config(qualifiers = "w720dp-h360dp-land-420dpi")
     fun compactEditorKeepsActionsInMenu() {
+        var deleted = false
         composeRule.setContent {
             UroboeTheme {
                 EditScreen(
                     memo = TestFixtures.dueMemo(), now = TestFixtures.NOW,
                     onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {},
-                    onDefer = {}, onComplete = {}, onToggleLowPriority = {}, onRequestDelete = {},
+                    onDefer = {}, onComplete = {}, onToggleLowPriority = {}, onRequestDelete = { deleted = true },
                 )
             }
         }
@@ -75,6 +86,56 @@ class UiInteractionTest {
         composeRule.onNodeWithText("そろそろやる").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("メニューを開く").performClick()
         composeRule.onNodeWithText("そろそろやる").assertIsDisplayed()
+        composeRule.onNodeWithText("削除する").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertTrue(deleted) }
+    }
+
+    @Test
+    fun completingLastSearchResultClearsSearchEvenAfterUndo() {
+        val store = openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("終了")
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("検索").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("終了")
+        composeRule.runOnIdle { check(store.completeMemo(store.data.value.memos.single().id, "完了")) }
+        composeRule.onNodeWithContentDescription("検索を閉じる").assertDoesNotExist()
+        composeRule.runOnIdle { store.undoLatestNotice() }
+        composeRule.onNodeWithContentDescription("検索").assertIsDisplayed()
+        composeRule.onNodeWithText("終了").assertIsDisplayed()
+    }
+
+    private fun showBlock(block: MemoBlock) {
+        val blocks = androidx.compose.runtime.mutableStateOf(listOf(block))
+        composeRule.setContent {
+            UroboeTheme(darkTheme = true) {
+                BlocksSection(TestFixtures.dueMemo().copy(blocks = blocks.value), { null },
+                    { blocks.value = it }, {}, {}, { "next" })
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-420dpi")
+    fun narrowCalendarExposesSelectionAndDayTargets() {
+        showBlock(MemoBlock("calendar", BlockType.CALENDAR, selectedDate = "2027-01-01"))
+        composeRule.onNodeWithContentDescription("2027年1月1日金曜日", substring = true).assertIsSelected()
+        composeRule.onNodeWithContentDescription("2027年1月2日土曜日", substring = true)
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick().assertIsSelected()
+    }
+
+    @Test
+    fun starsExposeCurrentRatingAndClear() {
+        showBlock(MemoBlock("rating", BlockType.RATING))
+        val star = composeRule.onNodeWithContentDescription("星4に設定")
+        star.performClick().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "現在の評価は5段階中4"))
+        composeRule.onNodeWithText("クリア").performClick()
+        star.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "未評価"))
+    }
+
+    @Test
+    fun tableAnnouncesCellCoordinates() {
+        showBlock(MemoBlock("cells", BlockType.CELLS, cells = listOf(listOf("A", "B"), listOf("C", "D"))))
+        composeRule.onNodeWithContentDescription("2行2列").assertHeightIsAtLeast(48.dp).performTextInput("E")
     }
 
     @Test
@@ -449,5 +510,66 @@ class UiInteractionTest {
         composeRule.onNodeWithContentDescription("メニューを開く").performClick()
         composeRule.onNodeWithText("削除する").performClick()
         assertEquals(1, deleteRequested)
+    }
+
+    @Test
+    fun coverDetailSurvivesCancelledBackAndReopens() {
+        val store = openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("表紙の往復")
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithText("表紙の往復").performClick()
+        composeRule.onNodeWithContentDescription("メニューを開く").assertIsDisplayed()
+        val dispatcher = composeRule.activity.onBackPressedDispatcher
+        composeRule.runOnIdle {
+            dispatcher.dispatchOnBackStarted(androidx.activity.BackEventCompat(0f, 0f, 0f, 0))
+        }
+        composeRule.runOnIdle {
+            dispatcher.dispatchOnBackProgressed(androidx.activity.BackEventCompat(60f, 0f, 0.7f, 0))
+        }
+        composeRule.runOnIdle { dispatcher.dispatchOnBackCancelled() }
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        val memo = store.data.value.memos.single()
+        repeat(3) { composeRule.runOnIdle { store.rerollCover(memo.id) } }
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithText("表紙の往復").performClick()
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        assertEquals(memo.coverSeed + 3, store.data.value.memos.single().coverSeed)
+    }
+
+    @Test
+    fun fiftyMemosKeepCreationReachableAfterScrolling() {
+        val context = composeRule.activity
+        context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("onboarded", true).commit()
+        val store = MemoStore(context)
+        repeat(50) { store.addMemo("一覧テスト $it") }
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        val fab = composeRule.onNodeWithContentDescription("新しいメモを書く")
+        val expanded = fab.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(45)
+        val collapsed = fab.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width
+        assertTrue("expanded=$expanded collapsed=$collapsed", collapsed < expanded)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        assertEquals(expanded, fab.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.width, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h680dp-320dpi")
+    fun darkEditorReachesEveryBlock() {
+        val memo = TestFixtures.freshMemo().copy(blocks = BlockType.entries.map {
+            MemoLogic.newBlock(it, it.name)
+        })
+        composeRule.setContent {
+            UroboeTheme(darkTheme = true, dynamicColor = false) {
+                EditScreen(
+                    memo = memo, now = TestFixtures.NOW,
+                    onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {}, onDefer = {},
+                    onComplete = {}, onToggleLowPriority = {}, onRequestDelete = {},
+                )
+            }
+        }
+        BlockType.entries.forEach {
+            composeRule.onNodeWithText(MemoLogic.blockTypeLabel(it)).performScrollTo().assertIsDisplayed()
+        }
     }
 }

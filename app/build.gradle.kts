@@ -14,8 +14,8 @@ android {
         applicationId = "app.uroboe"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "0.21.0"
+        versionCode = 48
+        versionName = "0.22.0"
     }
 
     // v0.3.3：署名鍵をプロジェクト内（永続領域）に固定する。

@@ -8,8 +8,10 @@
 | 書く・開く | TopAppBar、OutlinedTextField | 表紙の有無にかかわらず戻る位置を固定する |
 | 詳細の状態変更 | Button、FilledTonalButton、OutlinedButton、TextButton | 主操作、補助、保留、削除で使い分ける |
 | 部品 | OutlinedCard、Checkbox、Switch、Slider、FilterChip、FilledTonalIconButton | 表やチェック項目のインライン編集では BasicTextField にテーマの文字と色を渡す |
-| メニュー・確認 | ModalBottomSheet、ListItem、AlertDialog | 各操作の結果を補足し、削除前に確認する |
+| メニュー・確認 | ModalBottomSheet、ListItem、AlertDialog | シート内をスクロールでき、削除前に確認する |
 | 通知・読み込み | Snackbar、CircularProgressIndicator | 取り消し操作と読み上げ名を維持する |
+
+アイコンは Compose の標準アイコンと [Material Symbols Outlined](../THIRD_PARTY_NOTICES.md) を使う。評価には現在値、日付には曜日と選択状態、表には行と列を付ける。カレンダーは曜日別に7列を確保できないとき、日付ごとに曜日を添える。
 
 ## 旧版の記録
 

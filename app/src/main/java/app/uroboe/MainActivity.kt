@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
@@ -104,7 +105,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -238,7 +239,7 @@ fun UroboeApp(store: MemoStore) {
                 store.postNotice("夕方のお知らせをオンにしました。忘れかけがある日だけ、1日1回までです")
             }
             Reminder.ToggleStep.NeedPermission -> {
-                val launched = runCatching {
+                val launched = Build.VERSION.SDK_INT >= 33 && runCatching {
                     reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }.isSuccess
                 if (!launched) askNotificationSettings = true
@@ -428,6 +429,12 @@ fun UroboeApp(store: MemoStore) {
     // v0.19.0：検索（開いている間だけ有効。閉じると元の並びに戻る）
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(data.memos.isEmpty()) {
+        if (data.memos.isEmpty()) {
+            searchQuery = ""
+            searchOpen = false
+        }
+    }
     val searching = searchOpen && searchQuery.isNotBlank()
     val screenKey = when {
         showOnboarding -> 0
@@ -441,7 +448,7 @@ fun UroboeApp(store: MemoStore) {
         searchOpen = false
         searchQuery = ""
     }
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    CoverTransitionHost(enabled = !reduceMotion, detail = detailMemo?.id) {
         // Home stays composed under detail so a back gesture previews the actual list.
         val homeSemantics = if (screenKey == 3) Modifier else Modifier.clearAndSetSemantics {
             invisibleToUser()
@@ -483,7 +490,7 @@ fun UroboeApp(store: MemoStore) {
                         },
                         actions = {
                             // 検索は、メモがあるときだけ。メニューは空のときも右上に置く（下までスクロールさせない）
-                            if (data.memos.isNotEmpty()) {
+                            if (searchOpen || data.memos.isNotEmpty()) {
                                 IconButton(onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (searchOpen) { searchQuery = "" }
@@ -878,7 +885,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text("うろぼえ について") },
             text = {
                 Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.21.0\n\n" +
+                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.22.0\n\n" +
                         "書いたメモは、ふつうのメモ帳のように新しい順に並びます。「いつかやる」に入れたメモだけが、忘れかけた頃に上へ浮かびます。勝手には消えません。\n\n" +
                         "写真やファイルも付けられます。チェックやカレンダーなどの部品も置けます。写真や動画があると、それが表紙になります。無いメモには、色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、右上の「メニュー」から全体をオフにもできます。\n\n" +
                         "カードをタップすると中身が開きます。長押しでも、いつかやる・やった、を選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
@@ -1369,9 +1376,16 @@ fun SingleScreen(
 
     // v0.5.2：本人の指示でメモは二列グリッド表示に変更（見出し類は全幅）
     val reduced = rememberReduceMotion()
+    val width = LocalConfiguration.current.screenWidthDp
+    val columns = when {
+        LocalDensity.current.fontScale >= LARGE_FONT_SCALE -> (width / 340).coerceIn(1, 3)
+        width < 350 -> 1
+        width < 600 -> 2
+        else -> (width / 200).coerceIn(3, 5)
+    }
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) 1 else 2),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1555,7 +1569,7 @@ fun SingleScreen(
         ModalBottomSheet(
             onDismissRequest = { menuMemo = null },
         ) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text(
                     currentMenuMemo.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -1601,7 +1615,7 @@ fun SingleScreen(
 
 // ---------------- 書く（全画面・Google Keep風の枠なし1欄） ----------------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WriteScreen(
     // v0.9.0：作成済みメモのIDと実体は App 側が持つ（添付・ブロックを即時保存するため）
@@ -1653,21 +1667,22 @@ fun WriteScreen(
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(
-            Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+            Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // v0.16.0（本人指示）：メモができてカバーが付くようになったら、ヘッダー帯に切り替える
             val bandMemo = createdMemo
             if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) {
                 CoverHeaderBand(
                     memo = bandMemo,
-                    compact = LocalConfiguration.current.screenHeightDp < 480,
+                    compact = LocalConfiguration.current.screenHeightDp < 480 || WindowInsets.isImeVisible,
                     onReroll = { onRerollCover(bandMemo.id) },
                     onBack = { onDismiss() },
                 )
             } else {
                 PlainHeaderBar(onBack = onDismiss)
             }
-            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -1861,8 +1876,11 @@ fun EditScreen(
     // v0.8.1：キーボードが出ている間は操作ボタンを隠し、本文の表示領域を全部使う
     // （本人の指摘「編集時にボタンがじゃま」「キーボードで下の方が見れない」への対応）
     val imeVisible = WindowInsets.isImeVisible
-    // 横画面や分割表示では操作を上部メニューに集約し、本文の高さを確保する。
-    val actionsVisible = !imeVisible && !forceActionsHidden && LocalConfiguration.current.screenHeightDp >= 480
+    // 本文が隠れないよう、狭い画面では操作を常時見える上部バーに集約する。
+    val compact = LocalConfiguration.current.screenHeightDp < 480 ||
+        (LocalDensity.current.fontScale >= 1.5f && LocalConfiguration.current.screenHeightDp < 720) ||
+        (LocalDensity.current.fontScale >= 1.8f && LocalConfiguration.current.screenWidthDp < 480)
+    val actionsVisible = !imeVisible && !forceActionsHidden && !compact
     var body by rememberSaveable(memo.id) { mutableStateOf(memo.body) }
     var question by rememberSaveable(memo.id) { mutableStateOf(memo.question ?: "") }
     var answer by rememberSaveable(memo.id) { mutableStateOf(memo.answer ?: "") }
@@ -1936,16 +1954,19 @@ fun EditScreen(
     // 戻るジェスチャの進み具合に合わせて画面を少し縮め、指を離したら戻る。
     // 途中で指を戻してキャンセルしたら、画面もそのまま元に戻る（プレビュー表示つき）。
     // 古い端末（API 33 以下）では通常の戻る操作として働く。
-    var backProgress by remember { mutableFloatStateOf(0f) }
     val reduceBackMotion = rememberReduceMotion()
+    val backProgress = remember(memo.id, reduceBackMotion) { Animatable(0f) }
+    val backScope = rememberCoroutineScope()
     PredictiveBackHandler(enabled = backHandlerEnabled) { progressFlow ->
         try {
             progressFlow.collect { event ->
-                if (!reduceBackMotion) backProgress = event.progress
+                if (!reduceBackMotion) backProgress.snapTo(event.progress)
             }
             onBack()
         } catch (e: CancellationException) {
-            backProgress = 0f
+            if (!reduceBackMotion) backScope.launch {
+                backProgress.animateTo(0f, MotionTokens.firm())
+            }
             throw e
         }
     }
@@ -1953,22 +1974,24 @@ fun EditScreen(
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize().graphicsLayer {
-            val p = backProgress.coerceIn(0f, 1f)
+            val p = backProgress.value.coerceIn(0f, 1f)
             scaleX = 1f - 0.06f * p
             scaleY = 1f - 0.06f * p
             alpha = 1f - 0.25f * p
         },
     ) {
         Column(
-            Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+            Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // v0.16.0（本人指示）：カバーがあるメモは、カバーをヘッダー帯として出す。
             // v0.18.0（本人指示）：ヘッダーには戻る／戻す／メニューを置き、
             // 下へスクロールしたら隠れ、上へ戻したらスッと現れる。見切れ対策は Header.kt。
-            HideOnScrollHeader(visible = header.visible) {
-                if (LocalConfiguration.current.screenHeightDp >= 480 && coverApplies(memo, coverEnabled)) {
+            HideOnScrollHeader(visible = compact || imeVisible || header.visible) {
+                if (coverApplies(memo, coverEnabled)) {
                     CoverHeaderBand(
                         memo = memo,
+                        compact = compact || imeVisible,
                         onReroll = { onRerollCover(memo.id) },
                         onBack = onBack,
                         canUndo = undoStack.isNotEmpty(),
@@ -1984,7 +2007,7 @@ fun EditScreen(
                     )
                 }
             }
-            Column(Modifier.fillMaxSize().nestedScroll(header.connection).padding(horizontal = 20.dp)) {
+            Column(Modifier.widthIn(max = 760.dp).fillMaxSize().nestedScroll(header.connection).padding(horizontal = 20.dp)) {
             // v0.5：状態は1行に統合（日付 ・ 寝かせ具合）。西暦と「作成：」は落とした
             val dueLabel = MemoLogic.dueStatusLabel(memo, now)
             val dueEmphasis = memo.willDoAt != null || MemoLogic.isDueForReview(memo, now)
@@ -2161,7 +2184,7 @@ private fun EditMenuSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
     ) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(
                 memo.title,
                 style = MaterialTheme.typography.titleMedium,

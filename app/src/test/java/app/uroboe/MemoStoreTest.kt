@@ -837,4 +837,27 @@ class MemoStoreTest {
 
         assertEquals(key, MemoStore(dir).data.value.memos.single().coverKey)
     }
+
+    @Test
+    fun fullLengthMemoWithAllBlocksAndFourAttachmentTypesSurvivesArchive() {
+        val source = MemoStore(tmpDir.newFolder())
+        val body = "あ".repeat(MAX_BODY_CHARS)
+        val blocks = BlockType.entries.map { MemoLogic.newBlock(it, it.name) }
+        val memo = source.addMemo(body, blocks = blocks)
+        val files = mapOf("a.jpg" to "image/jpeg", "b.mp3" to "audio/mpeg",
+            "c.mp4" to "video/mp4", "d.pdf" to "application/pdf")
+        files.forEach { (name, mime) ->
+            requireNotNull(source.importAttachment(memo.id, name.byteInputStream(), name, mime,
+                playerBlockId = if (name == "b.mp3") BlockType.PLAYER.name else null))
+        }
+        val zip = java.io.ByteArrayOutputStream().also { source.writeBackup(it) }
+        val dir = tmpDir.newFolder()
+        assertEquals(1, MemoStore(dir).restoreBackup(zip.toByteArray().inputStream()))
+        val reopened = MemoStore(dir)
+        val restored = reopened.data.value.memos.single()
+        assertEquals(body, restored.body)
+        assertEquals(BlockType.entries, restored.blocks.map { it.type })
+        assertEquals(files.keys, restored.attachments.map { reopened.attachmentFile(it).readText() }.toSet())
+        assertTrue(restored.attachments.any { it.id == restored.blocks.single { b -> b.type == BlockType.PLAYER }.attachmentId })
+    }
 }
