@@ -21,12 +21,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -34,6 +34,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,8 +59,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -92,11 +96,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -112,6 +118,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -195,24 +202,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-}
-
-/**
- * v0.7.1（U-4）：OS の「アニメーションをオフ／動きを減らす」設定への追随。
- * システムのアニメーション倍率が 0 のときは、遷移・段階表示を即時表示に切り替える。
- */
-@Composable
-internal fun rememberReduceMotion(): Boolean {
-    val context = LocalContext.current
-    return remember {
-        runCatching {
-            android.provider.Settings.Global.getFloat(
-                context.contentResolver,
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
-        }.getOrDefault(1f) == 0f
     }
 }
 
@@ -446,6 +435,12 @@ fun UroboeApp(store: MemoStore) {
         detailMemo != null -> 2
         else -> 3
     }
+    val gridState = rememberLazyGridState()
+    val showFabLabel by remember(gridState) { derivedStateOf { !gridState.canScrollBackward } }
+    BackHandler(enabled = screenKey == 3 && searchOpen) {
+        searchOpen = false
+        searchQuery = ""
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Home stays composed under detail so a back gesture previews the actual list.
         val homeSemantics = if (screenKey == 3) Modifier else Modifier.clearAndSetSemantics {
@@ -457,22 +452,33 @@ fun UroboeApp(store: MemoStore) {
                 topBar = {
                     TopAppBar(
                         title = {
-                            if (searchOpen) {
-                                val searchFocus = remember { FocusRequester() }
-                                LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
-                                TextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it.take(100) },
-                                    singleLine = true,
-
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        imeAction = androidx.compose.ui.text.input.ImeAction.Search,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
-                                    placeholder = { Text("メモをさがす") },
-                                )
-                            } else {
-                                Text("うろぼえ")
+                            AnimatedContent(
+                                targetState = searchOpen,
+                                transitionSpec = {
+                                    if (reduceMotion) (EnterTransition.None togetherWith ExitTransition.None) using null
+                                    else ((scaleIn(MotionTokens.baseFade(), initialScale = 0.92f,
+                                        transformOrigin = TransformOrigin(1f, 0.5f)) + fadeIn(MotionTokens.fastFade()))
+                                        togetherWith fadeOut(MotionTokens.fastFade())) using null
+                                },
+                                contentAlignment = Alignment.CenterStart,
+                                label = "search",
+                            ) { open ->
+                                if (open) {
+                                    val searchFocus = remember { FocusRequester() }
+                                    LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+                                    TextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it.take(100) },
+                                        singleLine = true,
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                                        placeholder = { Text("メモをさがす") },
+                                    )
+                                } else {
+                                    Text("うろぼえ")
+                                }
                             }
                         },
                         actions = {
@@ -509,6 +515,7 @@ fun UroboeApp(store: MemoStore) {
                 },
                 floatingActionButton = {
                     ExtendedFloatingActionButton(
+                        expanded = reduceMotion || showFabLabel,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             writeOpen = true
@@ -521,6 +528,7 @@ fun UroboeApp(store: MemoStore) {
             ) { padding ->
                 Box(Modifier.padding(padding).fillMaxSize()) {
                     SingleScreen(
+                        gridState = gridState,
                         data = data,
                         now = now,
                         saveFailed = lastSaveFailed,
@@ -641,13 +649,26 @@ fun UroboeApp(store: MemoStore) {
             modifier = Modifier.fillMaxSize(),
             targetState = screenKey,
             transitionSpec = {
-                if (reduceMotion) {
-                    EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = false)
-                } else {
-                    // v0.11.0（pleasant_motion）：画面遷移は1回再生のイージング。時間はトークン（slow／exit）
-                    ((fadeIn(MotionTokens.screenEnterFade()) + slideInHorizontally(MotionTokens.screenEnterOffset()) { it / 10 }) togetherWith
-                        fadeOut(MotionTokens.screenExitFade())) using SizeTransform(clip = false)
+                // ホームは下に残し、作成は FAB 側、詳細は奥行き方向に開く。
+                val fab = TransformOrigin(0.9f, 0.94f)
+                val enter = when {
+                    reduceMotion || targetState == 3 -> EnterTransition.None
+                    targetState == 1 && initialState == 3 ->
+                        scaleIn(MotionTokens.screenEnter(), initialScale = 0.8f, transformOrigin = fab) +
+                            fadeIn(MotionTokens.fastFade())
+                    targetState == 2 -> scaleIn(MotionTokens.screenEnter(), initialScale = 0.92f) +
+                        fadeIn(MotionTokens.fastFade())
+                    else -> slideInVertically(MotionTokens.screenEnter()) { it / 8 } + fadeIn(MotionTokens.fastFade())
                 }
+                val exit = when {
+                    reduceMotion || initialState == 3 -> ExitTransition.None
+                    initialState == 1 -> scaleOut(MotionTokens.screenExit(), targetScale = 0.8f, transformOrigin = fab) +
+                        fadeOut(MotionTokens.screenExit())
+                    initialState == 2 -> scaleOut(MotionTokens.screenExit(), targetScale = 0.92f) +
+                        fadeOut(MotionTokens.screenExit())
+                    else -> fadeOut(MotionTokens.fastFade())
+                }
+                (enter togetherWith exit) using null
             },
             label = "screenTransition",
         ) { key ->
@@ -901,7 +922,7 @@ fun UroboeApp(store: MemoStore) {
 @Composable
 private fun SectionTitle(
     text: String,
-    countLabel: String,
+    count: Int,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
     // v0.5：見出し下のヒント文は整理で削除した
@@ -917,7 +938,9 @@ private fun SectionTitle(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        Text(countLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        ChangingValue(count) {
+            Text("${it}件", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -929,10 +952,13 @@ private fun MemoCardShell(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Card(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val interactions = remember { MutableInteractionSource() }
+    Card(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp).pressMotion(interactions, 0.98f)) {
         Column(
             Modifier.fillMaxWidth()
                 .combinedClickable(
+                    interactionSource = interactions,
+                    indication = ripple(),
                     onClickLabel = "詳細を開く",
                     onLongClickLabel = "メニューを開く",
                     onClick = onClick,
@@ -1261,6 +1287,15 @@ fun HomeMenuButton(
     }
 }
 
+// 区分が変わっても同じ ID と配置アニメーションを使って移動を追えるようにする。
+private fun Modifier.memoMotion(scope: LazyGridItemScope, reduced: Boolean): Modifier = with(scope) {
+    if (reduced) this@memoMotion else this@memoMotion.animateItem(
+        fadeInSpec = MotionTokens.fastFade(),
+        placementSpec = MotionTokens.snappy(),
+        fadeOutSpec = MotionTokens.fastFade(),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SingleScreen(
@@ -1289,6 +1324,7 @@ fun SingleScreen(
     coverEnabled: Boolean = true,
     // v0.19.0：検索語（空なら通常表示）
     searchQuery: String = "",
+    gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val searching = searchQuery.isNotBlank()
     val shownMemos = remember(data.memos, searchQuery) {
@@ -1332,7 +1368,9 @@ fun SingleScreen(
     }
 
     // v0.5.2：本人の指示でメモは二列グリッド表示に変更（見出し類は全幅）
+    val reduced = rememberReduceMotion()
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Fixed(if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) 1 else 2),
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(bottom = 96.dp),
@@ -1418,11 +1456,11 @@ fun SingleScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SectionTitle(
                         text = "そろそろやろう",
-                        countLabel = "${surfacedMemos.size}件",
+                        count = surfacedMemos.size,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                items(surfacedMemos, key = { "surfaced_${it.id}" }) { memo ->
+                items(surfacedMemos, key = { it.id }) { memo ->
                     MemoGridCard(
                         memo = memo,
                         pillText = when {
@@ -1434,7 +1472,7 @@ fun SingleScreen(
                         onLongClick = { openMenu(memo) },
                         attachmentFile = attachmentFile,
                         coverEnabled = coverEnabled,
-                        modifier = Modifier.animateItem(placementSpec = MotionTokens.snappy()).fillMaxWidth(),
+                        modifier = Modifier.memoMotion(this, reduced),
                     )
                 }
             }
@@ -1444,7 +1482,7 @@ fun SingleScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SectionTitle(
                         text = "メモ",
-                        countLabel = "${gridNormalMemos.size}件",
+                        count = gridNormalMemos.size,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -1462,7 +1500,7 @@ fun SingleScreen(
                     }
                 }
             } else {
-                items(gridNormalMemos, key = { "normal_${it.id}" }) { memo ->
+                items(gridNormalMemos, key = { it.id }) { memo ->
                     MemoGridCard(
                         memo = memo,
                         footer = MemoLogic.normalElapsedLabel(memo, now),
@@ -1470,7 +1508,7 @@ fun SingleScreen(
                         onLongClick = { openMenu(memo) },
                         attachmentFile = attachmentFile,
                         coverEnabled = coverEnabled,
-                        modifier = Modifier.animateItem(placementSpec = MotionTokens.snappy()).fillMaxWidth(),
+                        modifier = Modifier.memoMotion(this, reduced),
                     )
                 }
             }
@@ -1479,11 +1517,11 @@ fun SingleScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SectionTitle(
                         text = "いつかやる（忘れかけたら上へ）",
-                        countLabel = "${boxMemos.size}件",
+                        count = boxMemos.size,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                items(boxVisible, key = { "box_${it.id}" }) { memo ->
+                items(boxVisible, key = { it.id }) { memo ->
                     MemoGridCard(
                         memo = memo,
                         footer = MemoLogic.dueStatusLabel(memo, now),
@@ -1492,7 +1530,7 @@ fun SingleScreen(
                         onLongClick = { openMenu(memo) },
                         attachmentFile = attachmentFile,
                         coverEnabled = coverEnabled,
-                        modifier = Modifier.animateItem(placementSpec = MotionTokens.snappy()).fillMaxWidth(),
+                        modifier = Modifier.memoMotion(this, reduced),
                     )
                 }
                 if (boxVisible.size < boxMemos.size || somedayExpanded) {
@@ -2066,7 +2104,13 @@ fun EditScreen(
                 )
             }
             // v0.8.1：キーボード表示中は操作ボタン一式を隠す（actionsVisible）
-            if (actionsVisible) {
+            AnimatedVisibility(
+                visible = actionsVisible,
+                enter = if (reduceBackMotion) EnterTransition.None else
+                    slideInVertically(MotionTokens.snappy()) { it / 2 } + fadeIn(MotionTokens.fastFade()),
+                // IME にすぐ場所を譲る。退出中に誤タップできる時間も作らない。
+                exit = ExitTransition.None,
+            ) {
                 DetailActions(
                     memo = memo,
                     onWillDo = onWillDo,

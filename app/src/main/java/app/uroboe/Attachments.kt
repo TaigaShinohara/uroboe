@@ -236,48 +236,51 @@ fun AttachmentEditorList(
     onOpen: (Attachment) -> Unit,
     onRemove: (Attachment) -> Unit,
 ) {
+    val existing = remember(memo.id) { memo.attachments.map { it.id }.toSet() }
     if (memo.attachments.isEmpty()) return
     var pendingRemoval by remember { mutableStateOf<Attachment?>(null) }
     Column {
         for (att in memo.attachments) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onOpen(att) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (att.isImage) {
-                    val bitmap = rememberBitmap(fileFor(att), maxDimPx = 200).bitmap
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = att.fileName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(MaterialTheme.shapes.small),
-                        )
-                        Spacer(Modifier.width(10.dp))
+            androidx.compose.runtime.key(att.id) {
+                Row(
+                    Modifier.arrive(att.id !in existing)
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { onOpen(att) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (att.isImage) {
+                        val bitmap = rememberBitmap(fileFor(att), maxDimPx = 200).bitmap
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = att.fileName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(MaterialTheme.shapes.small),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
                     }
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        att.fileName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        sizeLabel(att.sizeBytes) + " ・ タップで開く",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = { pendingRemoval = att }) {
-                    Text("外す", color = MaterialTheme.colorScheme.error)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            att.fileName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            sizeLabel(att.sizeBytes) + " ・ タップで開く",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = { pendingRemoval = att }) {
+                        Text("外す", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }
