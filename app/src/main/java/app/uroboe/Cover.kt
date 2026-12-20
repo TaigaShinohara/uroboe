@@ -2,40 +2,29 @@ package app.uroboe
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlin.math.PI
 import kotlin.math.sin
 
 /**
@@ -108,8 +97,9 @@ fun CoverArt(memo: Memo, modifier: Modifier = Modifier) {
 fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = false) {
     val (bgArgb, inkArgb) = CoverLogic.PALETTES[spec.colorIndex]
     // v0.20.1：暗い画面では地を沈め、模様と頭文字を淡い色にする（明るい帯は時刻や電池の白文字を消す）
-    val bg = if (Palette.dark) lerp(Color(inkArgb.toInt()), Color.Black, 0.65f) else Color(bgArgb.toInt())
-    val ink = if (Palette.dark) Color(bgArgb.toInt()) else Color(inkArgb.toInt())
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val bg = if (dark) lerp(Color(inkArgb.toInt()), Color.Black, 0.65f) else Color(bgArgb.toInt())
+    val ink = if (dark) Color(bgArgb.toInt()) else Color(inkArgb.toInt())
     val patternColor = ink.copy(alpha = 0.30f)
     val scale = when (spec.scaleVariant) {
         0 -> 0.75f
@@ -122,7 +112,7 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = fal
         else modifier
             .fillMaxWidth()
             .height(84.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(bg),
     ) {
         Canvas(Modifier.matchParentSize()) {
@@ -259,7 +249,7 @@ fun CoverArt(spec: CoverSpec, modifier: Modifier = Modifier, band: Boolean = fal
         }
         Text(
             spec.glyph,
-            fontSize = 28.sp,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = ink,
             modifier = Modifier
@@ -289,39 +279,15 @@ fun CoverHeaderBand(
     memo: Memo,
     onReroll: () -> Unit,
     onBack: () -> Unit,
+    compact: Boolean = false,
     canUndo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onMenu: (() -> Unit)? = null,
 ) {
     // v0.20.1：色と模様は coverKey で固定し、頭文字は一覧と同じく今の題名から取る
     val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey)
-    // v0.17.1：画面は端まで描く（edge-to-edge）ので、帯の絵はステータスバーの裏まで広げ、
-    // ボタンの行だけをステータスバー（と切り欠き）の下に置く（時刻や電池と重ならないように）
-    val topInset = headerTopInset()
-    Box(Modifier.fillMaxWidth().height(112.dp + topInset)) {
-        CoverArt(spec, Modifier.matchParentSize(), band = true)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = topInset)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            UroboeChip(contentDescription = "前の画面に戻る", onClick = onBack) {
-                Text("←", fontSize = 20.sp, color = Palette.InkSoft)
-            }
-            Spacer(Modifier.weight(1f))
-            if (onUndo != null) {
-                HeaderUndoButton(canUndo, onUndo)
-                Spacer(Modifier.width(8.dp))
-            }
-            if (onMenu != null) {
-                HeaderMenuButton(onMenu)
-            } else {
-                UroboeChip(contentDescription = "別のデザインにする", onClick = onReroll) {
-                    ActionIcon(ActionIconKind.Refresh, Palette.Accent)
-                }
-            }
-        }
+    Column {
+        PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll)
+        if (!compact) CoverArt(spec, Modifier.fillMaxWidth().height(80.dp), band = true)
     }
 }

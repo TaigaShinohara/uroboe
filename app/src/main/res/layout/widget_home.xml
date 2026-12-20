@@ -3,16 +3,16 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F4EFE6"
+    android:background="@drawable/widget_background"
     android:orientation="vertical"
     android:padding="16dp">
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="うろぼえ"
-        android:textColor="#8A8175"
-        android:textSize="12sp" />
+        android:text="@string/app_name"
+        android:textColor="@color/widget_label"
+        android:textSize="14sp" />
 
     <TextView
         android:id="@+id/widget_title"
@@ -21,6 +21,6 @@
         android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:maxLines="3"
-        android:textColor="#2C2825"
+        android:textColor="@color/widget_title"
         android:textSize="16sp" />
 </LinearLayout>

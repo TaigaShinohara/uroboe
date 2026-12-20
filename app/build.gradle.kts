@@ -95,6 +95,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     // v0.8.0：PredictiveBackHandler（予測型バックの進捗取得）を使うため 1.10.1 へ上げる

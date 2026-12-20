@@ -48,6 +48,36 @@ class UiInteractionTest {
     }
 
     @Test
+    fun searchCanBeClosedToRestoreTheList() {
+        openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("検索用メモ")
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("検索").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("該当なし")
+        composeRule.onNodeWithText("検索用メモ").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("検索を閉じる").performClick()
+        composeRule.onNodeWithText("検索用メモ").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w720dp-h360dp-land-420dpi")
+    fun compactEditorKeepsActionsInMenu() {
+        composeRule.setContent {
+            UroboeTheme {
+                EditScreen(
+                    memo = TestFixtures.dueMemo(), now = TestFixtures.NOW,
+                    onBack = {}, onEdit = { _, _, _ -> }, onWillDo = {},
+                    onDefer = {}, onComplete = {}, onToggleLowPriority = {}, onRequestDelete = {},
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithText("そろそろやる").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("メニューを開く").performClick()
+        composeRule.onNodeWithText("そろそろやる").assertIsDisplayed()
+    }
+
+    @Test
     fun writeClearsBodyButKeepsItsAttachment() {
         val store = openNewMemo()
         composeRule.onNode(hasSetTextAction()).performTextInput("消す本文")
@@ -121,7 +151,7 @@ class UiInteractionTest {
         }
         composeRule.onNodeWithText("うろぼえ").assertIsDisplayed()
         composeRule.onNodeWithText("まだメモがありません").assertIsDisplayed()
-        composeRule.onNodeWithText("メニュー").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("メニュー").assertIsDisplayed()
         composeRule.onAllNodesWithText("その他").assertCountEquals(0)
     }
 
@@ -187,7 +217,7 @@ class UiInteractionTest {
                 )
             }
         }
-        composeRule.onNodeWithText("メニュー").performClick()
+        composeRule.onNodeWithContentDescription("メニュー").performClick()
         composeRule.onNodeWithText("データを書き出す").assertIsDisplayed().performClick()
         assertTrue(exported)
     }
@@ -209,7 +239,7 @@ class UiInteractionTest {
                 )
             }
         }
-        composeRule.onNodeWithText("メニュー").performClick()
+        composeRule.onNodeWithContentDescription("メニュー").performClick()
         composeRule.onNodeWithText("表紙：オン（タップでオフ）").assertIsDisplayed().performClick()
         assertTrue(toggled)
     }
@@ -353,7 +383,7 @@ class UiInteractionTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("牛乳を買う")
         composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
         composeRule.onNodeWithText("牛乳を買う").assertIsDisplayed()
-        composeRule.onNodeWithText("メニュー").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("メニュー").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("新しいメモを書く").assertIsDisplayed()
     }
 

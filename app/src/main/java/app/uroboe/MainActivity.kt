@@ -22,99 +22,86 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ripple
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Shapes
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.Typography
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -122,15 +109,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -138,30 +123,28 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var storeRef: MemoStore? = null
@@ -187,9 +170,7 @@ class MainActivity : ComponentActivity() {
         Reminder.schedule(applicationContext) // オンのときだけ張り直す（オフなら何もしない）
         setContent {
             UroboeTheme {
-                // v0.8.0（M3 Expressive 試行②）：起動ローディング。
-                // 初回フレームが 120ms 以内に描けなければ、モーフィング型インジケーターを出す
-                // （遅延表示はチラつき防止の定石。人工的な待ち時間は足さない）
+                // 初回フレームが遅い時だけ表示する。
                 var firstFrameDrawn by remember { mutableStateOf(false) }
                 var showStartupLoading by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
@@ -205,10 +186,10 @@ class MainActivity : ComponentActivity() {
                     UroboeApp(store)
                     if (!firstFrameDrawn && showStartupLoading) {
                         Box(
-                            Modifier.fillMaxSize().background(Palette.Paper),
+                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
                             contentAlignment = Alignment.Center,
                         ) {
-                            MorphingLoadingIndicator()
+                            LoadingIndicator()
                         }
                     }
                 }
@@ -465,7 +446,7 @@ fun UroboeApp(store: MemoStore) {
         detailMemo != null -> 2
         else -> 3
     }
-    Box(Modifier.fillMaxSize().background(Palette.Paper)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         // Home stays composed under detail so a back gesture previews the actual list.
         val homeSemantics = if (screenKey == 3) Modifier else Modifier.clearAndSetSemantics {
             invisibleToUser()
@@ -479,38 +460,30 @@ fun UroboeApp(store: MemoStore) {
                             if (searchOpen) {
                                 val searchFocus = remember { FocusRequester() }
                                 LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
-                                BasicTextField(
+                                TextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it.take(100) },
                                     singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Ink),
-                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
+
                                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                         imeAction = androidx.compose.ui.text.input.ImeAction.Search,
                                     ),
                                     modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
-                                    decorationBox = { inner ->
-                                        Box(contentAlignment = Alignment.CenterStart) {
-                                            if (searchQuery.isEmpty()) {
-                                                Text("メモをさがす", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            inner()
-                                        }
-                                    },
+                                    placeholder = { Text("メモをさがす") },
                                 )
                             } else {
-                                Text("うろぼえ", style = MaterialTheme.typography.headlineSmall)
+                                Text("うろぼえ")
                             }
                         },
                         actions = {
                             // 検索は、メモがあるときだけ。メニューは空のときも右上に置く（下までスクロールさせない）
                             if (data.memos.isNotEmpty()) {
-                                TextButton(onClick = {
+                                IconButton(onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (searchOpen) { searchQuery = "" }
                                     searchOpen = !searchOpen
                                 }) {
-                                    Text(if (searchOpen) "とじる" else "検索", color = Palette.Accent)
+                                    if (searchOpen) Icon(Icons.Default.Close, "検索を閉じる") else Icon(Icons.Default.Search, "検索")
                                 }
                             }
                             HomeMenuButton(
@@ -531,10 +504,7 @@ fun UroboeApp(store: MemoStore) {
                                 onWipe = { confirmWipe = true },
                             )
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = Palette.Paper,
-                            titleContentColor = Palette.Ink,
-                        ),
+
                     )
                 },
                 floatingActionButton = {
@@ -543,10 +513,8 @@ fun UroboeApp(store: MemoStore) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             writeOpen = true
                         },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        icon = { Text("＋", fontSize = 20.sp, fontWeight = FontWeight.Bold) },
-                        text = { Text("メモを書く", fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.Add, null) },
+                        text = { Text("メモを書く") },
                         modifier = Modifier.semantics { contentDescription = "新しいメモを書く" },
                     )
                 },
@@ -632,31 +600,11 @@ fun UroboeApp(store: MemoStore) {
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
                         lastNotice?.let { current ->
-                            Surface(
-                                modifier = Modifier
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 88.dp)
+                            Snackbar(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 88.dp)
                                     .semantics { liveRegion = LiveRegionMode.Polite },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.inverseSurface,
-                                shadowElevation = 6.dp,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(
-                                        start = 16.dp,
-                                        end = if (current.snapshot != null) 8.dp else 16.dp,
-                                        top = 8.dp,
-                                        bottom = 8.dp,
-                                    ),
-                                ) {
-                                    Text(
-                                        current.text,
-                                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (current.undoLabel != null && current.snapshot != null) {
-                                        Spacer(Modifier.width(6.dp))
+                                action = if (current.undoLabel != null && current.snapshot != null) {
+                                    {
                                         TextButton(
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -672,13 +620,11 @@ fun UroboeApp(store: MemoStore) {
                                             Text(
                                                 current.undoLabel,
                                                 color = MaterialTheme.colorScheme.inversePrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.labelLarge,
                                             )
                                         }
                                     }
-                                }
-                            }
+                                } else null,
+                            ) { Text(current.text) }
                         }
                     }
                 }
@@ -820,11 +766,10 @@ fun UroboeApp(store: MemoStore) {
         val target = data.memos.firstOrNull { it.id == id }
         AlertDialog(
             onDismissRequest = { confirmCompleteId = null },
-            containerColor = Palette.CardWhite,
             title = { Text("「やった」で一覧から消しますか？") },
             text = { Text("一覧から消します。直後なら元に戻せます。") },
             confirmButton = {
-                UroboeButton(onClick = {
+                TextButton(onClick = {
                     confirmCompleteId = null
                     if (target != null && store.completeMemo(id, "「やった」で片づけました")) {
                         if (completeClosesDetail) detailId = null
@@ -832,7 +777,7 @@ fun UroboeApp(store: MemoStore) {
                     } else if (target != null) {
                         fileMessage = "メモの完了を保存できませんでした"
                     }
-                }) { Text("やった", fontWeight = FontWeight.Bold) }
+                }) { Text("やった") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmCompleteId = null }) { Text("やめる") }
@@ -843,12 +788,11 @@ fun UroboeApp(store: MemoStore) {
     confirmDeleteId?.let { id ->
         AlertDialog(
             onDismissRequest = { confirmDeleteId = null },
-            containerColor = Palette.CardWhite,
             title = { Text("このメモを削除しますか？") },
             text = { Text("一覧から完全に消えます。元に戻せません。") },
             confirmButton = {
-                UroboeButton(
-                    kind = UroboeButtonKind.Danger,
+                TextButton(
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (store.deleteNow(id)) {
@@ -860,7 +804,7 @@ fun UroboeApp(store: MemoStore) {
                         confirmDeleteId = null
                     }
                 ) {
-                    Text("削除する", fontWeight = FontWeight.Bold)
+                    Text("削除する")
                 }
             },
             dismissButton = {
@@ -872,16 +816,15 @@ fun UroboeApp(store: MemoStore) {
     if (confirmWipe) {
         AlertDialog(
             onDismissRequest = { confirmWipe = false },
-            containerColor = Palette.CardWhite,
             title = { Text("データをすべて消しますか？") },
             text = { Text("すべてのメモと記録が完全に消えます。元に戻せません。") },
             confirmButton = {
-                UroboeButton(kind = UroboeButtonKind.Danger, onClick = {
+                TextButton(colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error), onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     if (!store.deleteAll()) fileMessage = "データの削除を保存できませんでした"
                     confirmWipe = false
                 }) {
-                    Text("すべて消す", fontWeight = FontWeight.Bold)
+                    Text("すべて消す")
                 }
             },
             dismissButton = {
@@ -896,7 +839,7 @@ fun UroboeApp(store: MemoStore) {
             title = { Text(label) },
             text = { CircularProgressIndicator() },
             confirmButton = {
-                UroboeButton(onClick = { cancelFileOperation() }, kind = UroboeButtonKind.Neutral) { Text("中止") }
+                TextButton(onClick = { cancelFileOperation() }) { Text("中止") }
             },
         )
     }
@@ -904,14 +847,13 @@ fun UroboeApp(store: MemoStore) {
         AlertDialog(
             onDismissRequest = { fileMessage = null },
             text = { Text(message) },
-            confirmButton = { UroboeButton(onClick = { fileMessage = null }) { Text("閉じる") } },
+            confirmButton = { TextButton(onClick = { fileMessage = null }) { Text("閉じる") } },
         )
     }
 
     if (showAbout) {
         AlertDialog(
             onDismissRequest = { showAbout = false },
-            containerColor = Palette.CardWhite,
             title = { Text("うろぼえ について") },
             text = {
                 Text(
@@ -923,7 +865,7 @@ fun UroboeApp(store: MemoStore) {
                 )
             },
             confirmButton = {
-                UroboeButton(onClick = { showAbout = false }) { Text("閉じる") }
+                TextButton(onClick = { showAbout = false }) { Text("閉じる") }
             },
             dismissButton = {
                 TextButton(onClick = { showAbout = false; showOnboarding = true }) { Text("使い方を見る") }
@@ -934,13 +876,12 @@ fun UroboeApp(store: MemoStore) {
     if (askNotificationSettings) {
         AlertDialog(
             onDismissRequest = { askNotificationSettings = false },
-            containerColor = Palette.CardWhite,
             title = { Text("通知をオンにできませんでした") },
             text = {
                 Text("夕方のお知らせは、忘れかけがある日だけ、1日1回だけ届きます。使うには、端末の設定でこのアプリの通知を許可してください。")
             },
             confirmButton = {
-                UroboeButton(onClick = {
+                TextButton(onClick = {
                     askNotificationSettings = false
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                     intent.setData(Uri.fromParts("package", context.packageName, null))
@@ -955,51 +896,13 @@ fun UroboeApp(store: MemoStore) {
     }
 }
 
-/**
- * 新コンセプト「忘れかけた1枚が静かに上へ浮かぶ」を表す共通モチーフ。
- * elevatedTop = true のとき最上段がピンクで浮かび上がる。オンボーディング冒頭では
- * false（浮かぶ前）の段階表現を使う（ART_DIRECTION の段階表現の注記を参照）。
- */
-@Composable
-private fun FloatingMemoMotif(
-    centered: Boolean = true,
-    elevatedTop: Boolean = true,
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
-    ) {
-        // 最上段：浮かび上がる1枚
-        Box(
-            Modifier
-                .width(if (elevatedTop) 164.dp else 148.dp)
-                .height(10.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(if (elevatedTop) Palette.Accent else Palette.Ink.copy(alpha = 0.72f))
-        )
-        // 下の2枚：静かに控えるメモ
-        Box(
-            Modifier
-                .width(132.dp)
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Palette.Line)
-        )
-        Box(
-            Modifier
-                .width(104.dp)
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Palette.Line)
-        )
-    }
-}
+
 
 @Composable
 private fun SectionTitle(
     text: String,
     countLabel: String,
-    color: Color = Palette.Accent,
+    color: Color = MaterialTheme.colorScheme.primary,
 ) {
     // v0.5：見出し下のヒント文は整理で削除した
     Row(
@@ -1021,203 +924,42 @@ private fun SectionTitle(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MemoCardShell(
-    onClick: (() -> Unit)?,
-    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color = Palette.CardWhite,
-    elevationDp: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    // v0.7.0：押している間だけ少し沈む「押し感」を付け、触った手応えを返す
-    // v0.7.1（U-4）：OS の「動きを減らす」設定時は沈み込みを止める
-    val reduceMotion = rememberReduceMotion()
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduceMotion) 0.97f else 1f,
-        // v0.11.0：押下は割り込まれるフィードバックなのでバネ firm（行き過ぎゼロでキビキビ戻る）
-        animationSpec = MotionTokens.firm(),
-        label = "cardPressScale",
-    )
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-            .then(
-                if (onClick != null || onLongClick != null) {
-                    Modifier.combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = ripple(),
-                        // v0.7.1（U-9）：読み上げでも操作の意味が分かるようラベルを付ける
-                        onClickLabel = "詳細を開く",
-                        onLongClickLabel = "メニューを開く",
-                        onClick = { onClick?.invoke() },
-                        onLongClick = onLongClick,
-                    )
-                } else Modifier
-            ),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = elevationDp.dp),
-    ) {
-        Column(Modifier.padding(13.dp)) { content() }
+    Card(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .combinedClickable(
+                    onClickLabel = "詳細を開く",
+                    onLongClickLabel = "メニューを開く",
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(16.dp),
+        ) { content() }
     }
 }
 
-// ---------------- M3 Expressive 試行（v0.8.0） ----------------
-// Claude アプリの全面採用事例（Xポスト 2124961333494124589）の棚卸しを受けての最小試行。
-// 公式 Expressive API は material3 1.4 系 alpha のため、本体（1.3 系）では
-// 実証済みの振る舞い（ExpressiveUI の知見：押下＝形のモーフ、ボタングループのスクイーズ、
-// モーフィングローダー）を Compose の基礎部品で再現する。全面適用はせず要所だけ。
-
-/**
- * 試行①：つながったボタングループ。
- * 主ボタンと副ボタンを1つのグループとしてつなげ、押している間は
- * そのボタンが少し広がり（スクイーズ）、角が四角寄りにモーフする。
- * グループ全体の幅は変わらない。動きを減らす設定ではアニメーションを止める。
- */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ExpressiveActionGroup(
+private fun PromptActions(
     primaryLabel: String,
     onPrimary: () -> Unit,
     secondaryLabel: String,
     onSecondary: () -> Unit,
 ) {
-    val reduceMotion = rememberReduceMotion()
-    val primarySource = remember { MutableInteractionSource() }
-    val secondarySource = remember { MutableInteractionSource() }
-    val primaryPressed by primarySource.collectIsPressedAsState()
-    val secondaryPressed by secondarySource.collectIsPressedAsState()
-
-    fun targetWeight(base: Float, pressed: Boolean, otherPressed: Boolean): Float = when {
-        reduceMotion -> base
-        pressed -> base * 1.15f
-        otherPressed -> base * 0.87f
-        else -> base
-    }
-    val primaryWeight by animateFloatAsState(
-        targetWeight(1.55f, primaryPressed, secondaryPressed),
-        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupPrimaryWeight",
-    )
-    val secondaryWeight by animateFloatAsState(
-        targetWeight(1f, secondaryPressed, primaryPressed),
-        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupSecondaryWeight",
-    )
-    val primaryOuter by animateDpAsState(
-        if (primaryPressed && !reduceMotion) 10.dp else 24.dp,
-        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupPrimaryCorner",
-    )
-    val secondaryOuter by animateDpAsState(
-        if (secondaryPressed && !reduceMotion) 10.dp else 24.dp,
-        animationSpec = if (reduceMotion) tween(0) else MotionTokens.snappy(), label = "groupSecondaryCorner",
-    )
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Surface(
-            onClick = onPrimary,
-            interactionSource = primarySource,
-            shape = RoundedCornerShape(
-                topStart = primaryOuter, bottomStart = primaryOuter,
-                topEnd = 4.dp, bottomEnd = 4.dp,
-            ),
-            color = Palette.Accent,
-            modifier = Modifier.weight(primaryWeight).heightIn(min = 48.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                Text(
-                    primaryLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Palette.OnAccent,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Surface(
-            onClick = onSecondary,
-            interactionSource = secondarySource,
-            shape = RoundedCornerShape(
-                topStart = 4.dp, bottomStart = 4.dp,
-                topEnd = secondaryOuter, bottomEnd = secondaryOuter,
-            ),
-            color = Palette.CardWhite,
-            modifier = Modifier.weight(secondaryWeight).heightIn(min = 48.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                Text(
-                    secondaryLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Palette.InkSoft,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onPrimary) { Text(primaryLabel) }
+        TextButton(onClick = onSecondary) { Text(secondaryLabel) }
     }
 }
 
-/** モーフィングローダーの形サンプル（中心からの半径倍率を角度ごとに返す） */
-private fun morphRadius(kind: Int, theta: Double): Double {
-    val c = kotlin.math.cos(theta)
-    val s = kotlin.math.sin(theta)
-    return when (kind) {
-        0 -> 1.0 // 円
-        1 -> 0.92 / maxOf(kotlin.math.abs(c), kotlin.math.abs(s)) * 0.92 // 角丸四角の近似
-        2 -> 1.0 - 0.28 * kotlin.math.cos(3 * theta) * 0.5 - 0.14 // 三角寄り
-        3 -> 1.0 / (kotlin.math.abs(c) + kotlin.math.abs(s)) // ひし形
-        4 -> 1.0 - 0.16 * kotlin.math.cos(5 * theta) // 五弁の花寄り
-        5 -> 0.96 - 0.10 * kotlin.math.cos(2 * theta) // 楕円（ピル寄り）
-        else -> 1.0 - 0.20 * kotlin.math.cos(4 * theta) // 四弁
-    }.coerceIn(0.55, 1.25)
-}
-
-/**
- * 試行②：モーフィング型ローディングインジケーター。
- * Material の LoadingIndicator と同じ発想で、形そのものが次々と姿を変える。
- * 回転と形の変化はわざと位相をずらす（ExpressiveUI の実証知見）。
- * 動きを減らす設定では静止した円にする。
- */
 @Composable
-fun MorphingLoadingIndicator(modifier: Modifier = Modifier) {
-    val reduceMotion = rememberReduceMotion()
-    val phase: Float = if (reduceMotion) {
-        0f
-    } else {
-        val transition = rememberInfiniteTransition(label = "morphLoading")
-        val animated by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 7f,
-            animationSpec = infiniteRepeatable(tween(4900, easing = LinearEasing), RepeatMode.Restart),
-            label = "morphLoadingPhase",
-        )
-        animated
-    }
-    Canvas(
-        modifier.size(48.dp)
-            .semantics { contentDescription = "読み込み中" },
-    ) {
-        val steps = 48
-        val kindFrom = phase.toInt().coerceIn(0, 6)
-        val kindTo = (kindFrom + 1) % 7
-        val frac = (phase - phase.toInt()).toDouble()
-        val rotation = phase * 0.45 // 回転は形の変化より遅く（位相ずらし）
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val baseR = size.minDimension / 2f * 0.82f
-        val path = Path()
-        for (i in 0..steps) {
-            val theta = (i.toDouble() / steps) * 2.0 * Math.PI + rotation
-            val rFrom = morphRadius(kindFrom, theta - rotation)
-            val rTo = morphRadius(kindTo, theta - rotation)
-            val r = baseR * (rFrom + (rTo - rFrom) * frac)
-            val x = cx + (r * kotlin.math.cos(theta)).toFloat()
-            val y = cy + (r * kotlin.math.sin(theta)).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-        drawPath(path, color = Palette.Accent)
-    }
+fun LoadingIndicator() {
+    CircularProgressIndicator(Modifier.semantics { contentDescription = "読み込み中" })
 }
 
 /**
@@ -1239,20 +981,19 @@ private fun ReunionCard(
     MemoCardShell(
         onClick = onOpen,
         onLongClick = onLongClick,
-        containerColor = Palette.AccentBg,
-        elevationDp = 0f,
+
     ) {
         Row(Modifier.fillMaxWidth()) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Palette.Accent)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
                     .padding(horizontal = 9.dp, vertical = 2.dp),
             ) {
                 Text(
                     "きょうの再会",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Palette.OnAccent,
+                    color = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         }
@@ -1260,7 +1001,7 @@ private fun ReunionCard(
         Text(
             memo.title,
             style = MaterialTheme.typography.titleMedium,
-            color = Palette.Ink,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1269,21 +1010,21 @@ private fun ReunionCard(
             Text(
                 "クイズ形式 ・ 開いて答えを見る",
                 style = MaterialTheme.typography.bodySmall,
-                color = Palette.InkSoft,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(3.dp))
         Text(
             reunion.message,
             style = MaterialTheme.typography.bodySmall,
-            color = Palette.InkSoft,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // v0.9.0：再会カードでも添付とブロック要約を見せる
         HomeAttachmentPreview(memo, attachmentFile, coverEnabled)
         BlockSummaryChips(memo)
         Spacer(Modifier.height(8.dp))
-        // v0.8.0（M3 Expressive 試行①）：2つの操作をつながったボタングループにする
-        ExpressiveActionGroup(
+
+        PromptActions(
             primaryLabel = "いつかやるに入れ直す",
             onPrimary = onRestart,
             secondaryLabel = "とじる",
@@ -1315,15 +1056,14 @@ private fun MemoGridCard(
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = modifier,
-        containerColor = if (quiet) Palette.SomedayCard else Palette.CardWhite,
-        elevationDp = if (quiet) 0f else 1f,
+
     ) {
         // v0.5：経過日数は整理で削除。ピルがある時だけ右上に出す
         if (pillText != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
@@ -1338,7 +1078,7 @@ private fun MemoGridCard(
         }
         Text(
             memo.title,
-            style = (if (quiet) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleMedium)
+            style = (if (quiet) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                 .copy(lineBreak = LineBreak.Heading),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
@@ -1400,24 +1140,23 @@ private fun SomedayPromptCard(
     MemoCardShell(
         onClick = onOpen,
         onLongClick = onLongClick,
-        containerColor = Palette.AccentBg,
-        elevationDp = 0f,
+
     ) {
         Row(Modifier.fillMaxWidth()) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Palette.Accent)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
                     .padding(horizontal = 9.dp, vertical = 2.dp),
             ) {
-                Text("いつかやる？", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
+                Text("いつかやる？", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary)
             }
         }
         Spacer(Modifier.height(6.dp))
         Text(
             memo.title,
             style = MaterialTheme.typography.titleMedium,
-            color = Palette.Ink,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1425,10 +1164,10 @@ private fun SomedayPromptCard(
         Text(
             MemoLogic.normalElapsedLabel(memo, now) + "メモです。いつかやるなら、忘れかけた頃に上へ出します。",
             style = MaterialTheme.typography.bodySmall,
-            color = Palette.InkSoft,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        ExpressiveActionGroup(
+        PromptActions(
             primaryLabel = "いつかやるへ",
             onPrimary = onAccept,
             secondaryLabel = "このまま",
@@ -1452,41 +1191,23 @@ fun MenuActionRow(
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    Surface(
-        onClick = {
+    val color = when {
+        danger -> MaterialTheme.colorScheme.error
+        primary -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    ListItem(
+        headlineContent = { Text(text, color = color) },
+        supportingContent = { Text(caption) },
+        leadingContent = { ActionIcon(icon, color) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
             haptic.performHapticFeedback(hapticType)
             onClick()
         },
-        shape = MaterialTheme.shapes.large,
-        color = when {
-            danger -> MaterialTheme.colorScheme.errorContainer
-            primary -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.surfaceContainer
-        },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    ) {
-        val titleColor = when {
-            danger -> MaterialTheme.colorScheme.onErrorContainer
-            primary -> MaterialTheme.colorScheme.onPrimaryContainer
-            else -> MaterialTheme.colorScheme.onSurface
-        }
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ActionIcon(icon, titleColor)
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(text, style = MaterialTheme.typography.labelLarge, color = titleColor)
-                Text(
-                    caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    )
 }
+
 
 /**
  * ホーム右上の「メニュー」。書き出し・復元・夕方のお知らせ・このアプリについて。
@@ -1505,8 +1226,8 @@ fun HomeMenuButton(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { menuOpen = true }) {
-            Text("メニュー", color = Palette.Accent)
+        IconButton(onClick = { menuOpen = true }) {
+            Icon(Icons.Default.MoreVert, "メニュー")
         }
         DropdownMenu(
             expanded = menuOpen,
@@ -1643,7 +1364,7 @@ fun SingleScreen(
                     Modifier.fillMaxWidth().padding(top = 84.dp, bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    FloatingMemoMotif(centered = true, elevatedTop = true)
+                    Icon(Icons.Default.Edit, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.height(22.dp))
                     Text("まだメモがありません", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
@@ -1698,7 +1419,7 @@ fun SingleScreen(
                     SectionTitle(
                         text = "そろそろやろう",
                         countLabel = "${surfacedMemos.size}件",
-                        color = Palette.Accent,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
                 items(surfacedMemos, key = { "surfaced_${it.id}" }) { memo ->
@@ -1724,7 +1445,7 @@ fun SingleScreen(
                     SectionTitle(
                         text = "メモ",
                         countLabel = "${gridNormalMemos.size}件",
-                        color = Palette.Ink,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -1759,7 +1480,7 @@ fun SingleScreen(
                     SectionTitle(
                         text = "いつかやる（忘れかけたら上へ）",
                         countLabel = "${boxMemos.size}件",
-                        color = Palette.InkSoft,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 items(boxVisible, key = { "box_${it.id}" }) { memo ->
@@ -1780,7 +1501,7 @@ fun SingleScreen(
                             Text(
                                 if (somedayExpanded) "たたむ" else "すべて見る（残り${boxMemos.size - boxVisible.size}件）",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Palette.Accent,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -1795,7 +1516,6 @@ fun SingleScreen(
     if (currentMenuMemo != null) {
         ModalBottomSheet(
             onDismissRequest = { menuMemo = null },
-            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
                 Text(
@@ -1902,35 +1622,21 @@ fun WriteScreen(
             if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) {
                 CoverHeaderBand(
                     memo = bandMemo,
+                    compact = LocalConfiguration.current.screenHeightDp < 480,
                     onReroll = { onRerollCover(bandMemo.id) },
                     onBack = { onDismiss() },
                 )
             } else {
-            // v0.6.0：戻るは M3 の TopAppBar に集約
-            TopAppBar(
-                title = {},
-                navigationIcon = {
-                    IconButton(
-                        onClick = { onDismiss() },
-                        modifier = Modifier.semantics { contentDescription = "前の画面に戻る" },
-                    ) { Text("←", fontSize = 22.sp, color = Palette.InkSoft) }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Palette.Paper,
-                    titleContentColor = Palette.Ink,
-                ),
-            )
+                PlainHeaderBar(onBack = onDismiss)
             }
-            // v0.20.1：帯がある時は、本文が帯の下端に張り付かないように余白を空ける
-            val bandGap = if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) 10.dp else 0.dp
-            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = bandGap)) {
+            Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
             ) {
-                BasicTextField(
+                OutlinedTextField(
                     value = body,
                     onValueChange = { raw ->
                         val text = raw.take(MAX_BODY_CHARS)
@@ -1948,21 +1654,15 @@ fun WriteScreen(
                             }
                         }
                     },
-                    textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 27.sp),
-                    cursorBrush = SolidColor(Palette.Accent),
-                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 120.dp).focusRequester(focusRequester),
-                    decorationBox = { inner ->
-                        if (body.isEmpty()) {
-                            Text("思いついたことを、ここに", fontSize = 17.sp, color = Palette.InkSoft)
-                        }
-                        inner()
-                    },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                    minLines = 4,
+                    placeholder = { Text("思いついたことを、ここに") },
                 )
                 if (body.isEmpty()) {
                     Text(
                         "戻ると、保存されます。",
-                        fontSize = 12.5.sp,
-                        color = Palette.InkSoft,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }
@@ -2008,12 +1708,12 @@ fun WriteScreen(
                 Text(
                     // v0.7.2（L-3）：上限到達は黙って切り捨てず、その旨を表示する
                     if (body.length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - body.length}字まで書けます",
-                    fontSize = 12.5.sp, color = Palette.InkSoft,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
             // v0.16.0（本人指示）：メモがまだ無い間も、写真／ファイル／ブロック追加は
-            // アイコンのみの一列で出す（メモがある間は BlocksSection 側の一列になる）
+            // アイコンとラベルの一列で出す（メモがある間は BlocksSection 側の一列になる）
             if (createdMemo == null) {
                 Box(Modifier.padding(bottom = 12.dp)) {
                     AddActionsRow(
@@ -2062,16 +1762,8 @@ private fun DetailActionButton(
             Spacer(Modifier.height(4.dp))
             Text(
                 text,
-                // 最小 12sp。文字 1.3 倍のときはボタンを2列にして、言葉の途中で折らない
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                // v0.17.0：2行に割れるときは行の長さを均す（「いつかやればいい／へ」の1字ぶら下がりを防ぐ）
-                style = androidx.compose.material3.LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
-                // 狭い列でも切れないよう2行まで許す
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -2079,8 +1771,7 @@ private fun DetailActionButton(
         onClick = wrappedClick,
         modifier = modifier,
         kind = kind,
-        shape = RoundedCornerShape(16.dp),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
     ) { content() }
 }
 
@@ -2095,7 +1786,7 @@ private fun CharLimitNote(length: Int) {
     if (length >= MAX_BODY_CHARS_WARN) {
         Text(
             if (length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - length}字まで書けます",
-            fontSize = 12.5.sp, color = Palette.InkSoft,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp),
         )
     }
@@ -2132,7 +1823,8 @@ fun EditScreen(
     // v0.8.1：キーボードが出ている間は操作ボタンを隠し、本文の表示領域を全部使う
     // （本人の指摘「編集時にボタンがじゃま」「キーボードで下の方が見れない」への対応）
     val imeVisible = WindowInsets.isImeVisible
-    val actionsVisible = !imeVisible && !forceActionsHidden
+    // 横画面や分割表示では操作を上部メニューに集約し、本文の高さを確保する。
+    val actionsVisible = !imeVisible && !forceActionsHidden && LocalConfiguration.current.screenHeightDp >= 480
     var body by rememberSaveable(memo.id) { mutableStateOf(memo.body) }
     var question by rememberSaveable(memo.id) { mutableStateOf(memo.question ?: "") }
     var answer by rememberSaveable(memo.id) { mutableStateOf(memo.answer ?: "") }
@@ -2233,10 +1925,10 @@ fun EditScreen(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding()
         ) {
             // v0.16.0（本人指示）：カバーがあるメモは、カバーをヘッダー帯として出す。
-            // v0.18.0（本人指示）：ヘッダーには戻る／戻す／メニュー（ハンバーガー）を置き、
+            // v0.18.0（本人指示）：ヘッダーには戻る／戻す／メニューを置き、
             // 下へスクロールしたら隠れ、上へ戻したらスッと現れる。見切れ対策は Header.kt。
             HideOnScrollHeader(visible = header.visible) {
-                if (coverApplies(memo, coverEnabled)) {
+                if (LocalConfiguration.current.screenHeightDp >= 480 && coverApplies(memo, coverEnabled)) {
                     CoverHeaderBand(
                         memo = memo,
                         onReroll = { onRerollCover(memo.id) },
@@ -2276,10 +1968,10 @@ fun EditScreen(
             ) { line ->
                 Text(
                     line,
-                    fontSize = 12.5.sp,
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (dueEmphasis) FontWeight.Bold else FontWeight.Normal,
-                    color = if (dueEmphasis) Palette.Accent else Palette.InkSoft,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                    color = if (dueEmphasis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
                 )
             }
             Column(
@@ -2290,21 +1982,15 @@ fun EditScreen(
             ) {
                 // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
                 if (memo.isQuiz) {
-                    BasicTextField(
+                    OutlinedTextField(
                         value = question,
                         onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != question) { pushHistory(1); question = v; persist(body, v, answer) } },
-                        textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, fontWeight = FontWeight.Bold, lineHeight = 27.sp),
-                        cursorBrush = SolidColor(Palette.Accent),
                         modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            if (question.isEmpty()) {
-                                Text("質問", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Palette.InkSoft)
-                            }
-                            inner()
-                        },
+                        minLines = 1,
+                        placeholder = { Text("質問") },
                     )
                     CharLimitNote(question.length)
-                    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp).height(1.dp).background(Palette.Line))
+                    Spacer(Modifier.height(12.dp))
                     // v0.7.0：答えは「開く」動き（広がり＋フェード）で出す（v0.7.1 U-4：減速設定時は即時）
                     val reduceMotionQuiz = rememberReduceMotion()
                     AnimatedVisibility(
@@ -2314,7 +2000,7 @@ fun EditScreen(
                         UroboeButton(
                             onClick = { quizAnswerRevealed = true },
                         ) {
-                            Text("タップで答えを表示・編集", fontSize = 12.5.sp)
+                            Text("タップで答えを表示・編集")
                         }
                     }
                     AnimatedVisibility(
@@ -2322,34 +2008,22 @@ fun EditScreen(
                         enter = if (reduceMotionQuiz) EnterTransition.None
                             else expandVertically(MotionTokens.snappy()) + fadeIn(MotionTokens.fastFade()),
                     ) {
-                        BasicTextField(
+                        OutlinedTextField(
                             value = answer,
                             onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != answer) { pushHistory(2); answer = v; persist(body, question, v) } },
-                            textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 26.sp),
-                            cursorBrush = SolidColor(Palette.Accent),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 160.dp),
-                            decorationBox = { inner ->
-                                if (answer.isEmpty()) {
-                                    Text("答え", fontSize = 17.sp, color = Palette.InkSoft)
-                                }
-                                inner()
-                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 4,
+                            placeholder = { Text("答え") },
                         )
                     }
                     if (quizAnswerRevealed) CharLimitNote(answer.length)
                 } else {
-                    BasicTextField(
+                    OutlinedTextField(
                         value = body,
                         onValueChange = { val v = it.take(MAX_BODY_CHARS); if (v != body) { pushHistory(0); body = v; persist(v, question, answer) } },
-                        textStyle = TextStyle(fontSize = 17.sp, color = Palette.Ink, lineHeight = 27.sp),
-                        cursorBrush = SolidColor(Palette.Accent),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 200.dp),
-                        decorationBox = { inner ->
-                            if (body.isEmpty()) {
-                                Text("メモ", fontSize = 17.sp, color = Palette.InkSoft)
-                            }
-                            inner()
-                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                        placeholder = { Text("メモ") },
                     )
                     CharLimitNote(body.length)
                 }
@@ -2361,7 +2035,7 @@ fun EditScreen(
                     onOpen = onOpenAttachment,
                     onRemove = onRemoveAttachment,
                 )
-                // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンのみの一列
+                // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンとラベルの一列
                 // （BlocksSection の末尾の AddActionsRow に集約した）
                 BlocksSection(
                     memo = memo,
@@ -2386,8 +2060,8 @@ fun EditScreen(
             if (isEmptyWarning) {
                 Text(
                     "空のままでは保存されません（元の内容が残ります）。",
-                    fontSize = 12.5.sp,
-                    color = Palette.Orange,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
@@ -2442,7 +2116,6 @@ private fun EditMenuSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(
@@ -2504,8 +2177,7 @@ private fun DetailActions(
     onToggleLowPriority: (Boolean) -> Unit,
     onRequestDelete: () -> Unit,
 ) {
-    // v0.16.0（本人指示）：操作ボタンは一列に並べる（アイコン上＋テキスト下）。
-    // v0.20.1：文字を大きくしている時だけ2列に折り返す（並び順は同じ）。
+    // 通常は2列。十分に幅がある場合だけ横一列にする。
     // v0.17.0：ラベルが2行になるボタンがあっても、同じ行の高さをそろえる
     val buttons = mutableListOf<@Composable (Modifier) -> Unit>()
     fun add(
@@ -2539,7 +2211,9 @@ private fun DetailActions(
             add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
         }
     }
-    val perRow = if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) 2 else buttons.size
+    val perRow = if (LocalConfiguration.current.screenWidthDp >= 600 &&
+        LocalDensity.current.fontScale < LARGE_FONT_SCALE
+    ) buttons.size else 2
     Column(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2579,7 +2253,7 @@ fun OnboardingScreen(
                 .padding(28.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            FloatingMemoMotif(centered = false, elevatedTop = true)
+            Icon(Icons.Default.Edit, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(28.dp))
             Text(
                 "「いつかやろう」を「そろそろやろう」に",
