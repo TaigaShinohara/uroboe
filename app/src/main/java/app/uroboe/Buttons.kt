@@ -1,5 +1,6 @@
 package app.uroboe
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.Button
@@ -9,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 
 enum class UroboeButtonKind { Primary, Secondary, Neutral, Danger }
@@ -22,18 +24,20 @@ fun UroboeButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val interactions = remember { MutableInteractionSource() }
+    val animated = modifier.pressMotion(interactions, 0.96f)
     when (kind) {
         UroboeButtonKind.Primary -> Button(
-            onClick, modifier, enabled, contentPadding = contentPadding, content = content,
+            onClick, animated, enabled, interactionSource = interactions, contentPadding = contentPadding, content = content,
         )
         UroboeButtonKind.Secondary -> FilledTonalButton(
-            onClick, modifier, enabled, contentPadding = contentPadding, content = content,
+            onClick, animated, enabled, interactionSource = interactions, contentPadding = contentPadding, content = content,
         )
         UroboeButtonKind.Neutral -> OutlinedButton(
-            onClick, modifier, enabled, contentPadding = contentPadding, content = content,
+            onClick, animated, enabled, interactionSource = interactions, contentPadding = contentPadding, content = content,
         )
         UroboeButtonKind.Danger -> TextButton(
-            onClick, modifier, enabled,
+            onClick, animated, enabled, interactionSource = interactions,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             contentPadding = contentPadding, content = content,
         )

@@ -1,5 +1,10 @@
 package app.uroboe
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -288,6 +293,22 @@ fun CoverHeaderBand(
     val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey)
     Column {
         PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll)
-        if (!compact) CoverArt(spec, Modifier.fillMaxWidth().height(80.dp), band = true)
+        if (!compact) {
+            val band = Modifier.fillMaxWidth().height(80.dp)
+            if (rememberReduceMotion()) {
+                CoverArt(spec, band, band = true)
+            } else {
+                AnimatedContent(
+                    targetState = spec,
+                    // 本文の編集で頭文字だけ変わったときは再生しない。
+                    contentKey = { it.copy(glyph = "") },
+                    transitionSpec = {
+                        ((scaleIn(MotionTokens.baseFade(), initialScale = 0.92f) +
+                            fadeIn(MotionTokens.fastFade())) togetherWith fadeOut(MotionTokens.fastFade())) using null
+                    },
+                    label = "coverDesign",
+                ) { design -> CoverArt(design, band, band = true) }
+            }
+        }
     }
 }

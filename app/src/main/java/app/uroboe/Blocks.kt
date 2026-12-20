@@ -4,6 +4,13 @@ import android.media.MediaPlayer
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -149,9 +157,10 @@ fun blockIconKind(type: BlockType): ActionIconKind = when (type) {
 private fun BlockShell(
     block: MemoBlock,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    OutlinedCard(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 ActionIcon(blockIconKind(block.type), MaterialTheme.colorScheme.primary)
@@ -207,9 +216,14 @@ fun BlocksSection(
             )
             Spacer(Modifier.height(10.dp))
         }
+        val existing = remember(memo.id) { blocks.map { it.id }.toSet() }
         for (block in blocks) {
             key(block.id) {
-                BlockShell(block = block, onDelete = { blockToDelete = block.id }) {
+                BlockShell(
+                    block = block,
+                    onDelete = { blockToDelete = block.id },
+                    modifier = Modifier.arrive(block.id !in existing),
+                ) {
                     BlockEditor(
                         block = block,
                         memo = memo,
@@ -410,7 +424,13 @@ private fun ProgressBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
                     label = { Text("$step%") },
                 )
             }
-            if (block.progress == 100) {
+            val reduced = rememberReduceMotion()
+            AnimatedVisibility(
+                visible = block.progress == 100,
+                enter = if (reduced) androidx.compose.animation.EnterTransition.None else
+                    scaleIn(MotionTokens.snappy(), initialScale = 0.8f) + fadeIn(MotionTokens.fastFade()),
+                exit = if (reduced) androidx.compose.animation.ExitTransition.None else fadeOut(MotionTokens.fastFade()),
+            ) {
                 Text(
                     "完了！",
                     style = MaterialTheme.typography.labelLarge,
@@ -435,11 +455,24 @@ private fun RatingBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
         )
         FlowRow {
             for (star in 1..5) {
+                val reduced = rememberReduceMotion()
+                val selected = star <= block.rating
+                val scale by animateFloatAsState(
+                    targetValue = if (selected) 1.15f else 1f,
+                    animationSpec = if (reduced) snap() else MotionTokens.snappy(),
+                    label = "starSize",
+                )
+                val color by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    animationSpec = if (reduced) snap() else MotionTokens.firm(),
+                    label = "starColor",
+                )
                 IconButton(onClick = { onChange(block.copy(rating = star)) }) {
                     Icon(
                         Icons.Default.Star,
                         contentDescription = "星$star",
-                        tint = if (star <= block.rating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        tint = color,
+                        modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
                     )
                 }
             }
@@ -748,12 +781,14 @@ private fun CounterBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
         CounterStepButton(ActionIconKind.Minus, "減らす") {
             onChange(block.copy(count = (block.count - 1).coerceAtLeast(-999)))
         }
-        Text(
-            "${block.count}",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-        )
+        ChangingValue(block.count) { count ->
+            Text(
+                count.toString(),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+            )
+        }
         CounterStepButton(ActionIconKind.Plus, "増やす") {
             onChange(block.copy(count = (block.count + 1).coerceAtMost(9999)))
         }
@@ -772,13 +807,14 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { month = month.minusMonths(1) }) { Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
-            Text(
-                month.format(formatter),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f),
-            )
+            ChangingValue(month, Modifier.weight(1f), horizontal = true) { displayed ->
+                Text(
+                    displayed.format(formatter),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            }
             TextButton(onClick = { month = month.plusMonths(1) }) { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
         }
         Row(Modifier.fillMaxWidth()) {

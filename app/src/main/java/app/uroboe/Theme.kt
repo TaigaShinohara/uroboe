@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 
 const val LARGE_FONT_SCALE = 1.3f
@@ -26,5 +27,7 @@ fun UroboeTheme(
         darkTheme -> darkColorScheme()
         else -> lightColorScheme()
     }
-    MaterialTheme(colorScheme = colors, content = content)
+    CompositionLocalProvider(LocalReduceMotion provides systemReduceMotion()) {
+        MaterialTheme(colorScheme = colors, content = content)
+    }
 }
