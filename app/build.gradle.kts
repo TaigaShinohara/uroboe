@@ -1,8 +1,36 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("io.github.takahirom.roborazzi")
+}
+
+val signingKey = rootProject.file(".local/uroboe.keystore")
+val signingPropertiesFile = rootProject.file(".local/signing.properties")
+val ciUnitTests = System.getenv("CI") == "true" &&
+    gradle.startParameter.taskNames.isNotEmpty() &&
+    gradle.startParameter.taskNames.all { it in setOf("testDebugUnitTest", ":app:testDebugUnitTest") }
+val hasSigningKey = signingKey.isFile && signingPropertiesFile.isFile
+if (!hasSigningKey && !ciUnitTests) {
+    throw GradleException("Restore the uroboe signing key from 1Password before building.")
+}
+val signingProperties = Properties()
+if (hasSigningKey) {
+    signingPropertiesFile.inputStream().use { signingProperties.load(it) }
+    val signingCertificate = KeyStore.getInstance("PKCS12").run {
+        signingKey.inputStream().use { load(it, signingProperties.getProperty("storePassword").toCharArray()) }
+        getCertificate(signingProperties.getProperty("keyAlias"))
+            ?: throw GradleException("uroboe signing key alias not found.")
+    }
+    val signingFingerprint = MessageDigest.getInstance("SHA-256")
+        .digest(signingCertificate.encoded).joinToString("") { "%02x".format(it) }
+    if (signingFingerprint != "66a8c2cd34be5667c97668a7455c70856ed573f2adb18cc286832e27a4318709") {
+        throw GradleException("Unexpected uroboe signing certificate.")
+    }
 }
 
 android {
@@ -18,19 +46,13 @@ android {
         versionName = "0.22.0"
     }
 
-    // v0.3.3：署名鍵をプロジェクト内（永続領域）に固定する。
-    // 既定のデバッグ鍵は VM 再配置で /root/.android ごと消えて鍵が変わり、
-    // 上書きインストール不可→入れ直しでデータが消える事故が起きた（2026-11-15）。
     signingConfigs {
-        val ksFile = rootProject.file(".local/uroboe-debug.jks")
-        val ksPass = rootProject.file(".local/keystore-password.txt")
-            .takeIf { it.exists() }?.readText()?.trim()
-        if (ksFile.exists() && !ksPass.isNullOrBlank()) {
+        if (hasSigningKey) {
             create("stable") {
-                storeFile = ksFile
-                storePassword = ksPass
-                keyAlias = "uroboe"
-                keyPassword = ksPass
+                storeFile = signingKey
+                storePassword = signingProperties.getProperty("storePassword")
+                keyAlias = signingProperties.getProperty("keyAlias")
+                keyPassword = signingProperties.getProperty("keyPassword")
             }
         }
     }

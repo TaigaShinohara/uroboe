@@ -10,6 +10,9 @@ captures/
 
 # この開発環境専用（署名鍵・パスワード・ビルドログ・確認用スクリーンショット）は公開しない
 .local/
+*.keystore
+*.jks
+key.properties
 screenshots/
 *.log
 
