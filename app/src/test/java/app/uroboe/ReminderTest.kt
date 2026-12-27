@@ -28,6 +28,22 @@ class ReminderTest {
     }
 
     @Test
+    fun 放っておいたメモのことで毎日呼ばない() {
+        val due = TestFixtures.dueMemo() // 2日前に入れて、1時間後に浮かんだ
+        val yesterday = today.minusDays(1).toString()
+        val day = 86_400_000L
+        assertFalse(Reminder.shouldNotify(listOf(due), now, today, yesterday, lastNotifiedAt = now - day))
+        // 前回のあとに別のメモが浮かべば、また1度だけ知らせる
+        val newlyDue = due.copy(id = 9L, lastReviewedAt = now - day)
+        assertTrue(Reminder.shouldNotify(listOf(due, newlyDue), now, today, yesterday, lastNotifiedAt = now - day))
+    }
+
+    @Test
+    fun やると決めたメモでは呼ばない() {
+        assertFalse(Reminder.shouldNotify(listOf(TestFixtures.willDoMemo()), now, today, null))
+    }
+
+    @Test
     fun 同じ日には2回出さない() {
         assertFalse(Reminder.shouldNotify(listOf(TestFixtures.dueMemo()), now, today, today.toString()))
         assertTrue(Reminder.shouldNotify(listOf(TestFixtures.dueMemo()), now, today, today.minusDays(1).toString()))

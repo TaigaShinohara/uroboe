@@ -34,6 +34,8 @@ data class UndoNotice(
     val restoresCompletedMemo: Boolean = false,
     /** 添付を外した操作。本文や忘却曲線は戻さず、外した添付だけ戻す。 */
     val restoresAttachments: Boolean = false,
+    /** v0.23.0：書いた直後の「いつかやるへ」の誘い。対象のメモID。 */
+    val somedayOfferId: Long? = null,
 )
 
 /** Application スコープで MemoStore を共有し、画面回転時の再生成・不要I/Oを防ぐ。 */
@@ -335,14 +337,23 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         enqueueNotice(text, undoLabel, snapshot)
     }
 
+    /** 書いた直後に「いつかやる」へ誘う。無視してよく、ほかの通知が出たら引っ込む。 */
+    @Synchronized
+    fun postSomedayOffer(id: Long) {
+        if (_data.value.memos.none { it.id == id && it.lowPriority }) return
+        enqueueNotice(MemoLogic.SOMEDAY_OFFER, null, null, somedayOfferId = id)
+    }
+
     private fun enqueueNotice(
         text: String,
         undoLabel: String?,
         snapshot: Memo?,
         restoresCompletedMemo: Boolean = false,
         restoresAttachments: Boolean = false,
+        somedayOfferId: Long? = null,
     ) {
         noticeSeq++
+        noticeStack.removeAll { it.somedayOfferId != null }
         // v0.7.2（R2-1）：同じメモへの新しい操作が出たら、そのメモの古い通知は破棄する。
         // 古いスナップショットの復元が、より新しい状態変更まで巻き戻してしまうのを防ぐ
         // （戻せるのは、そのメモについては直近の操作まで）。
@@ -357,6 +368,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
                 snapshot = snapshot,
                 restoresCompletedMemo = restoresCompletedMemo,
                 restoresAttachments = restoresAttachments,
+                somedayOfferId = somedayOfferId,
             )
         )
         // 古いものから落とす。片づけたメモの復元は、他の通知よりあとまで残す。
@@ -500,13 +512,6 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         update({ MemoLogic.deferToNextStage(it, now) }, id, allowAsync = true)
     }
 
-    /** v0.7.3：再会カードの「そろそろやろうに戻す」。忘却曲線の最初（ステージ0）から静かに再スタートする。 */
-    @Synchronized
-    fun restartCurve(id: Long, now: Long = effectiveNow()) {
-        advanceClockGuard(now)
-        update({ MemoLogic.toSomedayBox(it, now) }, id, allowAsync = true)
-    }
-
     /**
      * v0.20.0：「いつかやる？」の提案に答える。[accept] なら「いつかやる」に入れる。
      * どちらでも、そのメモには二度聞かず、今日はもう聞かない。
@@ -570,7 +575,7 @@ class MemoStore(private val baseDir: File, private val appContext: Context? = nu
         val memo = _data.value.memos.firstOrNull { it.id == id } ?: return false
         val next = StoreData(_data.value.memos.filterNot { it.id == id })
         if (!commitDeletion(next, wipe = false)) return false
-        noticeStack.removeAll { it.snapshot?.id == id }
+        noticeStack.removeAll { it.snapshot?.id == id || it.somedayOfferId == id }
         _notice.value = noticeStack.lastOrNull()
         if (noticeText != null) enqueueNotice(noticeText, "元に戻す", memo, restoresCompletedMemo = true)
         return true

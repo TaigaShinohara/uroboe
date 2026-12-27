@@ -18,6 +18,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -117,7 +119,7 @@ class ScreenshotTest {
                     now = TestFixtures.NOW,
                     saveFailed = false,
                     reunion = MemoLogic.Reunion(reunionMemo, MemoLogic.ReunionKind.DAYS_100),
-                    onReunionRestart = {}, onReunionDismiss = {},
+                    onReunionWillDo = {}, onReunionDismiss = {},
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
                     onWillDo = {}, onComplete = {},
@@ -128,7 +130,7 @@ class ScreenshotTest {
         assertNodeHealthy("きょうの再会")
         assertNodeHealthy("確定申告の控えを机の引き出しにしまう")
         assertNodeHealthy("100日前のきみが書いたメモだよ。おかえり。")
-        assertNodeHealthy("いつかやるに入れ直す")
+        composeRule.onAllNodesWithText("そろそろやる").onFirst().assertIsDisplayed()
         assertNodeHealthy("とじる")
     }
 
@@ -198,9 +200,9 @@ class ScreenshotTest {
             }
         }
         capture("onboarding_first")
-        assertNodeHealthy("書くだけでいい")
+        assertNodeHealthy("忘れても、だいじょうぶ")
         assertNodeHealthy("書いてみる")
-        assertNodeHealthy("戻ると保存されます。", substring = true)
+        assertNodeHealthy("勝手には消えません。", substring = true)
     }
 
     @Test
@@ -262,21 +264,21 @@ class ScreenshotTest {
                     androidx.compose.foundation.layout.Column(
                         Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
                     ) {
-                        MenuActionRow("そろそろやる", "いちばん上に固定", ActionIconKind.ToTop, primary = true) {}
-                        MenuActionRow("まだやらない", "次の節目まで後まわし", ActionIconKind.Clock) {}
-                        MenuActionRow("普通のメモへ", "もう上には浮かばない", ActionIconKind.Undo) {}
+                        MenuActionRow("そろそろやる", "いちばん上に置く", ActionIconKind.ToTop, primary = true) {}
+                        MenuActionRow("まだやらない", "忘れかけた頃に、また浮かぶ", ActionIconKind.Clock) {}
+                        MenuActionRow("普通のメモへ", "もう浮かばない", ActionIconKind.Undo) {}
                         MenuActionRow("やった", "一覧から消える", ActionIconKind.CheckCircle) {}
-                        MenuActionRow("いつかやるへ", "忘れかけた頃に上へ浮かぶ", ActionIconKind.Bookmark, primary = true) {}
-                        MenuActionRow("削除する", "完全削除・戻せない", ActionIconKind.Trash, danger = true) {}
+                        MenuActionRow("いつかやるへ", "忘れかけた頃に浮かぶ", ActionIconKind.Bookmark, primary = true) {}
+                        MenuActionRow("削除する", "もう要らないとき。元には戻せません", ActionIconKind.Trash, danger = true) {}
                     }
                 }
             }
         }
         capture("menu_rows")
-        assertNodeHealthy("いちばん上に固定")
-        assertNodeHealthy("次の節目まで後まわし")
-        assertNodeHealthy("もう上には浮かばない")
-        assertNodeHealthy("忘れかけた頃に上へ浮かぶ")
+        assertNodeHealthy("いちばん上に置く")
+        assertNodeHealthy("忘れかけた頃に、また浮かぶ")
+        assertNodeHealthy("もう浮かばない")
+        assertNodeHealthy("忘れかけた頃に浮かぶ")
         assertNodeHealthy("一覧から消える")
     }
 
@@ -407,7 +409,7 @@ class ScreenshotTest {
 
     /**
      * v0.7.1（U-5）：狭幅（360dp）＋フォント拡大（1.3倍）でも、詳細画面の
-     * 主ラベルとキャプション（最長の「次は約60日後に浮上」）が欠けずに読めることを確かめる。
+     * 主ラベルが欠けずに読めることを確かめる。
      */
     @Test
     @Config(qualifiers = "w360dp-h914dp-420dpi")

@@ -77,13 +77,13 @@ data class MemoBlock(
                 val done = items.count { it.checked }
                 "☑ $done/${items.size}"
             }
-            BlockType.TOGGLE -> if (switchOn) "トグル ON" else "トグル OFF"
-            BlockType.TABS -> "タブ ${tabs.size}"
+            BlockType.TOGGLE -> if (switchOn) "オン" else "オフ"
+            BlockType.TABS -> "見出し ${tabs.size}"
             BlockType.CARD -> "カード"
             BlockType.COUNTER -> "カウンター $count"
             BlockType.CALENDAR -> selectedDate?.let { "📅 " + it.replace("-", "/") } ?: "カレンダー"
             BlockType.CELLS -> "表 ${cells.size}×${cells.maxOfOrNull { it.size } ?: 0}"
-            BlockType.PLAYER -> "▶ プレイヤー"
+            BlockType.PLAYER -> "▶ 音声・動画"
             BlockType.PROGRESS -> "進捗 $progress%"
             BlockType.RATING -> if (rating > 0) "★ $rating" else "評価 まだ"
             BlockType.MEASURE -> measureValues.lastOrNull()?.let {
@@ -180,9 +180,6 @@ object MemoLogic {
      */
     const val MAX_SORT_RATIO = 2.0
 
-    /** 上段で「忘れかけ」ピンクピルを付ける最大件数（画面のピンク氾濫を防ぐ）。 */
-    const val MAX_DUE_HIGHLIGHTS = 3
-
     /**
      * v0.20.0：上部「そろそろやろう」に浮かべる、忘れかけた「いつかやる」メモの最大件数。
      * 普通のメモアプリとしての一覧を押し下げないよう、宣言中（そろそろやる）以外はここまでにする。
@@ -247,6 +244,13 @@ object MemoLogic {
         60 * DAY_MS,
     )
 
+    /**
+     * v0.23.0：「いつかやる」に入れたメモが最初に戻ってくる段階（3日）。
+     * まだ覚えているうちに「忘れかけた頃」と言って出さないよう、1時間・1日の段階は新しく使わない。
+     * それより前の段階にいる既存のメモは、今の予定のまま1度浮かび、次からこの段階以降に乗る。
+     */
+    const val FIRST_SOMEDAY_STAGE = 2
+
     fun currentIntervalMs(memo: Memo): Long =
         FORGETTING_INTERVALS_MS[memo.reviewStage.coerceIn(0, FORGETTING_INTERVALS_MS.lastIndex)]
 
@@ -297,7 +301,7 @@ object MemoLogic {
 
     /** 作成・上段復帰直後の猶予時間内か（明示的な「まだやらない」後は false）。 */
     fun isFresh(memo: Memo, now: Long): Boolean {
-        if (memo.lowPriority || memo.reviewStage != 0 || memo.enteredActiveAt <= 0L) return false
+        if (memo.lowPriority || memo.reviewStage > FIRST_SOMEDAY_STAGE || memo.enteredActiveAt <= 0L) return false
         if (memo.lastReviewedAt != memo.enteredActiveAt) return false
         val elapsed = (now - memo.enteredActiveAt).coerceAtLeast(0L)
         return elapsed < FRESH_WINDOW_MS
@@ -342,15 +346,6 @@ object MemoLogic {
                 }
             }
 
-    /** 上段メモのうち「忘れかけ」ピルを表示すべきメモID集合（最上位 MAX_DUE_HIGHLIGHTS 件まで）。 */
-    fun highlightedDueIds(sortedActiveMemos: List<Memo>, now: Long): Set<Long> =
-        sortedActiveMemos
-            .asSequence()
-            .filter { it.willDoAt == null && isDueForReview(it, now) }
-            .take(MAX_DUE_HIGHLIGHTS)
-            .map { it.id }
-            .toSet()
-
     private fun tierOf(memo: Memo, now: Long): Int = when {
         memo.willDoAt != null && !memo.lowPriority -> -1
         isFresh(memo, now) -> 0
@@ -375,17 +370,18 @@ object MemoLogic {
         val elapsed = (now - memo.lastReviewedAt).coerceAtLeast(0L)
         return when {
             elapsed >= interval -> "忘れかけています"
-            isFresh(memo, now) -> "預けたばかりです"
             else -> {
                 val remain = interval - elapsed
                 when {
-                    remain < HOUR_MS -> "次の浮上まで あと${(remain / MINUTE_MS).coerceAtLeast(1)}分"
-                    remain < DAY_MS -> "次の浮上まで あと${remain / HOUR_MS}時間"
-                    else -> "次の浮上まで あと${remain / DAY_MS}日"
+                    remain < HOUR_MS -> "もうすぐ浮かびます"
+                    remain < DAY_MS -> "あと${ceilDiv(remain, HOUR_MS)}時間で浮かびます"
+                    else -> "あと${ceilDiv(remain, DAY_MS)}日で浮かびます"
                 }
             }
         }
     }
+
+    private fun ceilDiv(value: Long, unit: Long): Long = (value + unit - 1) / unit
 
     /** 普通のメモの並び順：新しい順（書いた時刻、または普通のメモに戻した時刻）。 */
     fun sortNormal(memos: List<Memo>): List<Memo> =
@@ -405,7 +401,7 @@ object MemoLogic {
         if (memo.lowPriority) return memo
         return if (forgettingRatio(memo, now) >= 1.0) {
             memo.copy(
-                reviewStage = (memo.reviewStage + 1).coerceAtMost(FORGETTING_INTERVALS_MS.lastIndex),
+                reviewStage = (memo.reviewStage + 1).coerceIn(FIRST_SOMEDAY_STAGE, FORGETTING_INTERVALS_MS.lastIndex),
                 lastReviewedAt = now,
                 enteredActiveAt = 0L,
                 willDoAt = null,
@@ -414,6 +410,7 @@ object MemoLogic {
             )
         } else {
             memo.copy(
+                reviewStage = memo.reviewStage.coerceAtLeast(FIRST_SOMEDAY_STAGE),
                 lastReviewedAt = now,
                 enteredActiveAt = 0L,
                 willDoAt = null,
@@ -434,15 +431,26 @@ object MemoLogic {
     /** 「そろそろやる」の固定だけを外す。忘却曲線の段階と起点は動かさない。 */
     fun clearWillDo(memo: Memo, now: Long): Memo = memo.copy(willDoAt = null, updatedAt = now)
 
-    /** 長押しと詳細で同じ文面にする。「まだやらない」の結果。渡した時刻だけで次の間隔を決める。 */
-    fun deferResultLabel(memo: Memo, now: Long): String {
-        if (memo.willDoAt != null) return "「まだやらない」にしました（固定を外して後まわし）"
-        val nextStage = if (forgettingRatio(memo, now) >= 1.0) {
-            (memo.reviewStage + 1).coerceAtMost(FORGETTING_INTERVALS_MS.lastIndex)
-        } else {
-            memo.reviewStage
-        }
-        return "「まだやらない」にしました（次は約${intervalShortLabel(FORGETTING_INTERVALS_MS[nextStage])}後に浮上）"
+    // ---- 操作の結果として返す言葉。入口（カード・長押し・詳細・提案）によらず、ここの文面を使う ----
+
+    /** 「まだやらない」の結果。次に戻ってくる時期を返す。渡した時刻だけで次の間隔を決める。 */
+    fun deferResultLabel(memo: Memo, now: Long): String =
+        "わかりました。${intervalShortLabel(currentIntervalMs(deferToNextStage(memo, now)))}後に、また浮かびます"
+
+    /** 「いつかやるへ」の結果。戻ってくる時期を返す。 */
+    val somedayResultLabel: String
+        get() = "預かりました。${intervalShortLabel(FORGETTING_INTERVALS_MS[FIRST_SOMEDAY_STAGE])}後に浮かびます"
+
+    const val WILL_DO_RESULT = "「そろそろやる」に決めました"
+    const val CLEAR_WILL_DO_RESULT = "上から外しました"
+    const val NORMAL_RESULT = "普通のメモに戻しました"
+    const val SOMEDAY_OFFER = "忘れかけた頃に、また見ますか？"
+
+    /** 「やった」の結果。いつの自分の「いつか」が終わったのかを返す。 */
+    fun completeResultLabel(memo: Memo, now: Long): String {
+        val days = (now - memo.createdAt) / DAY_MS
+        return if (memo.isSomeday && days >= 1) "おつかれさま。${days}日前の「いつか」ができました"
+        else "おつかれさま。ひとつ片づきました"
     }
 
     fun intervalShortLabel(ms: Long): String = when {
@@ -451,12 +459,12 @@ object MemoLogic {
         else -> "${ms / DAY_MS}日"
     }
 
-    /** 「いつかやる」に入れる（普通のメモから／再会から）。固定は外し、ステージと計測起点を初期化する。 */
+    /** 「いつかやる」に入れる（普通のメモから／再会から）。宣言は外し、最初の段階から数え直す。 */
     fun toSomedayBox(memo: Memo, now: Long): Memo =
         memo.copy(
             lowPriority = false,
             lowPriorityAt = null,
-            reviewStage = 0,
+            reviewStage = FIRST_SOMEDAY_STAGE,
             lastReviewedAt = now,
             enteredActiveAt = now,
             willDoAt = null,
@@ -491,6 +499,12 @@ object MemoLogic {
             .filter { now - (it.lowPriorityAt ?: it.createdAt) >= SOMEDAY_PROMPT_AFTER_MS }
             .filter { now - it.updatedAt >= SOMEDAY_PROMPT_AFTER_MS }
             .maxWithOrNull(compareBy<Memo> { it.lowPriorityAt ?: it.createdAt }.thenBy { it.id })
+    }
+
+    /** v0.23.0：戻ってきたメモに添える、いつの自分が書いたか。 */
+    fun writtenLabel(memo: Memo, now: Long): String {
+        val elapsed = elapsedLabel(memo.createdAt, now)
+        return if (elapsed == "たった今") "たった今書いた" else "${elapsed}に書いた"
     }
 
     /** v0.20.0：普通のメモのカードに出す経過（◯日前に書いた／◯日前に戻した）。 */

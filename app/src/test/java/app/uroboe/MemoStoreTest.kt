@@ -226,18 +226,18 @@ class MemoStoreTest {
     }
 
     @Test
-    fun restartCurveReturnsMemoToStageZeroFresh() {
+    fun reenteringSomedayReturnsMemoToFirstStageFresh() {
         val dir = tmpDir.newFolder("reunion_restart")
         val store = MemoStore(dir)
         val t0 = 1_700_000_000_000L
         val memo = store.addMemo("再会したメモ", now = t0)
         store.setLowPriority(memo.id, false, now = t0) // v0.20.0：再会は「いつかやる」のメモが対象
         store.deferToNextStage(memo.id, now = t0 + 2 * 3_600_000L)
-        assertEquals(1, store.data.value.memos.first().reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, store.data.value.memos.first().reviewStage)
 
-        store.restartCurve(memo.id, now = t0 + 3 * 3_600_000L)
+        store.setLowPriority(memo.id, false, now = t0 + 3 * 3_600_000L)
         val restarted = store.data.value.memos.first()
-        assertEquals(0, restarted.reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, restarted.reviewStage)
         assertEquals(t0 + 3 * 3_600_000L, restarted.lastReviewedAt)
         assertEquals(t0 + 3 * 3_600_000L, restarted.enteredActiveAt)
         assertTrue(MemoLogic.isFresh(restarted, t0 + 3 * 3_600_000L))
@@ -644,16 +644,33 @@ class MemoStoreTest {
     }
 
     @Test
-    fun restartClearsWillDoSoTheCurveActuallyRestarts() {
+    fun reenteringSomedayClearsWillDo() {
         val store = MemoStore(tmpDir.newFolder("restart_pin"))
         val t0 = 1_700_000_000_000L
         val memo = store.addMemo("固定した再会", now = t0)
         store.setWillDo(memo.id, now = t0 + 1_000L)
-        store.restartCurve(memo.id, now = t0 + 3 * 3_600_000L)
+        store.setLowPriority(memo.id, false, now = t0 + 3 * 3_600_000L)
         val restarted = store.data.value.memos.single()
         assertNull(restarted.willDoAt)
-        assertEquals(0, restarted.reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, restarted.reviewStage)
         assertTrue(MemoLogic.isFresh(restarted, t0 + 3 * 3_600_000L))
+    }
+
+    @Test
+    fun somedayOfferStepsAsideForAnyOtherNotice() {
+        val store = MemoStore(tmpDir.newFolder("someday_offer"))
+        val memo = store.addMemo("書いたばかり")
+        store.postSomedayOffer(memo.id)
+        assertEquals(memo.id, store.notice.value?.somedayOfferId)
+        store.postNotice("別の通知")
+        store.dismissNotice()
+        assertNull(store.notice.value)
+
+        store.postSomedayOffer(memo.id)
+        assertTrue(store.deleteNow(memo.id))
+        assertNull(store.notice.value)
+        store.postSomedayOffer(memo.id)
+        assertNull(store.notice.value)
     }
 
     @Test

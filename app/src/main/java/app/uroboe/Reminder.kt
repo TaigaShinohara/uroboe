@@ -14,13 +14,14 @@ import java.time.ZoneId
 
 /**
  * v0.19.0：穏やかなローカル通知（本人の指示で追加）。
- * 約束：オフが初期値／1日1回まで／忘れかけのメモがある日だけ／題名や件数は出さない（ロック画面で見えても困らない）／
+ * 約束：オフが初期値／1日1回まで／新しく浮かんだメモがある日だけ（同じメモでは繰り返さない）／題名や件数は出さない（ロック画面で見えても困らない）／
  * 責める文面にしない／通信しない。時刻は毎日おおよそ19時（電池に優しい非正確アラーム。許可は不要）。
  */
 object Reminder {
     private const val PREFS = "uroboe_prefs"
     private const val KEY_ENABLED = "reminder_enabled"
     private const val KEY_LAST_DATE = "reminder_last_date"
+    private const val KEY_LAST_AT = "reminder_last_at"
     private const val CHANNEL_ID = "reminder"
     private const val NOTIFICATION_ID = 1
     private const val ACTION_FIRE = "app.uroboe.action.REMINDER"
@@ -69,10 +70,18 @@ object Reminder {
         alarm.cancel(pendingIntent(context))
     }
 
-    /** 今日まだ出していなくて、忘れかけのメモがあるときだけ true。 */
-    internal fun shouldNotify(memos: List<Memo>, now: Long, today: LocalDate, lastNotified: String?): Boolean {
+    /**
+     * 今日まだ出していなくて、前回のお知らせのあとに新しく浮かんだメモがあるときだけ true。
+     * 放っておいたメモのことで毎日呼ばない。自分で「そろそろやる」と決めたメモでも呼ばない。
+     */
+    internal fun shouldNotify(
+        memos: List<Memo>, now: Long, today: LocalDate, lastNotified: String?, lastNotifiedAt: Long = 0L,
+    ): Boolean {
         if (lastNotified == today.toString()) return false
-        return memos.any { MemoLogic.isDueForReview(it, now) }
+        return memos.any {
+            it.willDoAt == null && MemoLogic.isDueForReview(it, now) &&
+                it.lastReviewedAt + MemoLogic.currentIntervalMs(it) > lastNotifiedAt
+        }
     }
 
     internal fun fire(context: Context) {
@@ -80,12 +89,15 @@ object Reminder {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val store = MemoStoreHolder.get(context)
         val today = LocalDate.now()
-        if (!shouldNotify(store.data.value.memos, store.effectiveNow(), today, prefs.getString(KEY_LAST_DATE, null))) return
+        val now = store.effectiveNow()
+        // 時計が戻されたときは、未来の記録に止められないようにする
+        val lastAt = prefs.getLong(KEY_LAST_AT, 0L).takeIf { it <= now } ?: 0L
+        if (!shouldNotify(store.data.value.memos, now, today, prefs.getString(KEY_LAST_DATE, null), lastAt)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "そろそろやろうのお知らせ", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "忘れかけたメモがある日の夕方に、1日1回まで静かにお知らせします"
+                description = "新しく浮かんだメモがある日の夕方に、1日1回まで静かにお知らせします"
             },
         )
         val open = PendingIntent.getActivity(
@@ -100,7 +112,7 @@ object Reminder {
             .setAutoCancel(true)
             .build()
         manager.notify(NOTIFICATION_ID, notification)
-        prefs.edit().putString(KEY_LAST_DATE, today.toString()).apply()
+        prefs.edit().putString(KEY_LAST_DATE, today.toString()).putLong(KEY_LAST_AT, now).apply()
     }
 }
 

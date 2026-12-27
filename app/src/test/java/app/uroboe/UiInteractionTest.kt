@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -236,8 +237,8 @@ class UiInteractionTest {
     }
 
     @Test
-    fun home_reunionCard_restartAndDismissCallbacks() {
-        var restartedId: Long? = null
+    fun home_reunionCard_willDoAndDismissCallbacks() {
+        var chosenId: Long? = null
         var dismissedId: Long? = null
         val reunionMemo = TestFixtures.reunionMemo()
         composeRule.setContent {
@@ -247,7 +248,7 @@ class UiInteractionTest {
                     now = TestFixtures.NOW,
                     saveFailed = false,
                     reunion = MemoLogic.Reunion(reunionMemo, MemoLogic.ReunionKind.DAYS_100),
-                    onReunionRestart = { restartedId = it.id },
+                    onReunionWillDo = { chosenId = it.id },
                     onReunionDismiss = { dismissedId = it.id },
                     onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
                     onMoveToSomedayBox = {}, onRequestDelete = {},
@@ -255,8 +256,8 @@ class UiInteractionTest {
                 )
             }
         }
-        composeRule.onNodeWithText("いつかやるに入れ直す").performClick()
-        assertEquals(reunionMemo.id, restartedId)
+        composeRule.onAllNodesWithText("そろそろやる").onFirst().performClick()
+        assertEquals(reunionMemo.id, chosenId)
         composeRule.onNodeWithText("とじる").performClick()
         assertEquals(reunionMemo.id, dismissedId)
     }
@@ -423,7 +424,7 @@ class UiInteractionTest {
                 )
             }
         }
-        composeRule.onNodeWithText("書くだけでいい").assertIsDisplayed()
+        composeRule.onNodeWithText("忘れても、だいじょうぶ").assertIsDisplayed()
         composeRule.onAllNodesWithText("どのタイプに近い？").assertCountEquals(0)
         composeRule.onNodeWithText("書いてみる").performClick()
         assertTrue(wrote)

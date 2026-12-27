@@ -19,9 +19,9 @@ class ReminderDeliveryTest {
         val context = RuntimeEnvironment.getApplication()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val store = MemoStoreHolder.get(context)
-        val yesterday = store.effectiveNow() - 86_400_000L
-        val memo = store.addMemo("非公開の題名", now = yesterday)
-        store.setLowPriority(memo.id, false, yesterday)
+        val fourDaysAgo = store.effectiveNow() - 4 * 86_400_000L
+        val memo = store.addMemo("非公開の題名", now = fourDaysAgo)
+        store.setLowPriority(memo.id, false, fourDaysAgo)
         Reminder.setEnabled(context, true)
         shadowOf(manager).setNotificationsEnabled(false)
         Reminder.fire(context)
