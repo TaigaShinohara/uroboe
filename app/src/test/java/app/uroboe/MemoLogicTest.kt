@@ -75,17 +75,6 @@ class MemoLogicTest {
     }
 
     @Test
-    fun highlightedDueIdsCapsAtMaxDueHighlights() {
-        val memos = (1L..5L).map { idx ->
-            memo(id = idx, createdAt = t0 - (idx + 2) * hour, reviewStage = 0)
-        }
-        val sorted = MemoLogic.sortActiveByForgettingCurve(memos, t0)
-        val highlighted = MemoLogic.highlightedDueIds(sorted, t0)
-        assertEquals(MemoLogic.MAX_DUE_HIGHLIGHTS, highlighted.size)
-        assertEquals(sorted.take(3).map { it.id }.toSet(), highlighted)
-    }
-
-    @Test
     fun lowPriorityMemosExcludedFromActiveAndSortedInSomeday() {
         val active = memo(id = 1L, createdAt = t0)
         val lowOld = memo(id = 2L, createdAt = t0, lowPriority = true, lowPriorityAt = t0 + hour)
@@ -100,20 +89,20 @@ class MemoLogicTest {
         var m = memo(createdAt = t0)
         assertTrue(MemoLogic.isFresh(m, t0 + 5 * min))
 
-        // 30分後（未到達）に明示的に「またあとで」を押すと、ステージ0のまま起点更新し Fresh へは戻らない
+        // 30分後（未到達）に明示的に「またあとで」を押すと、最初の段階（3日）で起点更新し Fresh へは戻らない
         m = MemoLogic.deferToNextStage(m, t0 + 30 * min)
-        assertEquals(0, m.reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, m.reviewStage)
         assertEquals(t0 + 30 * min, m.lastReviewedAt)
         assertEquals(0, m.reunions)
         assertFalse(MemoLogic.isFresh(m, t0 + 31 * min))
 
-        // 1時間経過後に「またあとで」を押すとステージ1（次は1日）へ進む
-        val intervals = listOf(hour, day, 3 * day, 7 * day, 14 * day, 30 * day)
+        // 3日経過後に「またあとで」を押すと次（7日）へ進む
+        val intervals = listOf(3 * day, 7 * day, 14 * day, 30 * day)
         var cursor = t0 + 30 * min
         for ((idx, interval) in intervals.withIndex()) {
             cursor += interval
             m = MemoLogic.deferToNextStage(m, cursor)
-            assertEquals(idx + 1, m.reviewStage)
+            assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE + idx + 1, m.reviewStage)
             assertEquals(idx + 1, m.reunions)
         }
         // 最大ステージ（60日）を超えない
@@ -132,7 +121,7 @@ class MemoLogicTest {
         val restored = MemoLogic.toSomedayBox(someday, t0 + 2 * day)
         assertFalse(restored.lowPriority)
         assertNull(restored.lowPriorityAt)
-        assertEquals(0, restored.reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, restored.reviewStage)
         assertEquals(t0 + 2 * day, restored.lastReviewedAt)
         assertEquals(t0 + 2 * day, restored.enteredActiveAt)
         assertTrue(MemoLogic.isFresh(restored, t0 + 2 * day))
@@ -222,7 +211,7 @@ class MemoLogicTest {
         val pinned = memo(createdAt = t0, reviewStage = 4, enteredActiveAt = 0L).copy(willDoAt = t0 + hour)
         val restarted = MemoLogic.toSomedayBox(pinned, t0 + 2 * day)
         assertNull(restarted.willDoAt)
-        assertEquals(0, restarted.reviewStage)
+        assertEquals(MemoLogic.FIRST_SOMEDAY_STAGE, restarted.reviewStage)
         assertEquals(t0 + 2 * day, restarted.lastReviewedAt)
         assertTrue(MemoLogic.isFresh(restarted, t0 + 2 * day))
     }
@@ -234,18 +223,6 @@ class MemoLogicTest {
         assertNull(cleared.willDoAt)
         assertEquals(2, cleared.reviewStage)
         assertEquals(t0 + hour, cleared.lastReviewedAt)
-    }
-
-    @Test
-    fun highlightedDueIdsSkipPinnedMemos() {
-        val pinned = (1L..3L).map { id ->
-            memo(id = id, createdAt = t0 - 5 * hour, lastReviewedAt = t0 - 5 * hour).copy(willDoAt = t0 - id)
-        }
-        val forgotten = memo(id = 9L, createdAt = t0 - 5 * hour, lastReviewedAt = t0 - 5 * hour)
-        val sorted = MemoLogic.sortActiveByForgettingCurve(pinned + forgotten, t0)
-        val highlighted = MemoLogic.highlightedDueIds(sorted, t0)
-        assertFalse(highlighted.any { it in 1L..3L })
-        assertTrue(9L in highlighted)
     }
 
     @Test
@@ -300,16 +277,33 @@ class MemoLogicTest {
 
     @Test
     fun deferResultLabelUsesTheSameClockForHomeAndDetail() {
-        val waiting = memo(createdAt = t0, reviewStage = 0, lastReviewedAt = t0)
-        val beforeDue = MemoLogic.deferResultLabel(waiting, t0 + 30 * min)
-        assertEquals("「まだやらない」にしました（次は約1時間後に浮上）", beforeDue)
-        val due = MemoLogic.deferResultLabel(waiting, t0 + 2 * hour)
-        assertEquals("「まだやらない」にしました（次は約1日後に浮上）", due)
+        val waiting = memo(createdAt = t0, reviewStage = 2, lastReviewedAt = t0)
+        assertEquals("わかりました。3日後に、また浮かびます", MemoLogic.deferResultLabel(waiting, t0 + 30 * min))
+        assertEquals("わかりました。7日後に、また浮かびます", MemoLogic.deferResultLabel(waiting, t0 + 3 * day))
         val pinned = waiting.copy(willDoAt = t0 + min)
-        assertEquals(
-            "「まだやらない」にしました（固定を外して後まわし）",
-            MemoLogic.deferResultLabel(pinned, t0 + 2 * hour),
-        )
+        assertEquals("わかりました。7日後に、また浮かびます", MemoLogic.deferResultLabel(pinned, t0 + 3 * day))
+        // 1時間・1日の段階にいる既存のメモも、次は3日以上あける
+        val old = memo(createdAt = t0, reviewStage = 0, lastReviewedAt = t0)
+        assertEquals("わかりました。3日後に、また浮かびます", MemoLogic.deferResultLabel(old, t0 + 2 * hour))
+    }
+
+    @Test
+    fun newSomedayMemoStaysAwayUntilItIsAlmostForgotten() {
+        val boxed = MemoLogic.toSomedayBox(memo(lowPriority = true, lowPriorityAt = t0), t0)
+        assertFalse(MemoLogic.isDueForReview(boxed, t0 + 2 * day))
+        assertTrue(MemoLogic.isDueForReview(boxed, t0 + 3 * day))
+        assertEquals("あと3日で浮かびます", MemoLogic.dueStatusLabel(boxed, t0 + min))
+        assertEquals("あと2時間で浮かびます", MemoLogic.dueStatusLabel(boxed, t0 + 3 * day - 2 * hour))
+        assertEquals("もうすぐ浮かびます", MemoLogic.dueStatusLabel(boxed, t0 + 3 * day - min))
+    }
+
+    @Test
+    fun completingNamesTheDayItWasWritten() {
+        val someday = memo(createdAt = t0)
+        assertEquals("おつかれさま。12日前の「いつか」ができました", MemoLogic.completeResultLabel(someday, t0 + 12 * day))
+        assertEquals("おつかれさま。ひとつ片づきました", MemoLogic.completeResultLabel(someday, t0 + hour))
+        val normal = memo(createdAt = t0, lowPriority = true, lowPriorityAt = t0)
+        assertEquals("おつかれさま。ひとつ片づきました", MemoLogic.completeResultLabel(normal, t0 + 12 * day))
     }
 
     @Test
