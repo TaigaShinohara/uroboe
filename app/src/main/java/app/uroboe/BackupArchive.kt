@@ -19,17 +19,22 @@ internal object BackupArchive {
     private const val MAX_FILES = 4000
     private const val FREE_SPACE_MARGIN_BYTES = 32L * 1024 * 1024
 
-    fun write(output: OutputStream, metadata: String, attachments: Map<String, File>) {
+    fun write(
+        output: OutputStream,
+        metadata: String,
+        attachments: Map<String, File>,
+        isCancelled: () -> Boolean = { false },
+    ) {
         val payload = metadata.toByteArray(Charsets.UTF_8)
         require(payload.size <= MAX_METADATA_BYTES)
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry(METADATA))
-            zip.write(payload)
+            copyBounded(payload.inputStream(), zip, MAX_METADATA_BYTES, isCancelled)
             zip.closeEntry()
             for ((name, file) in attachments) {
                 require(MemoStore.isLocalAttachmentName(name))
                 zip.putNextEntry(ZipEntry(ATTACHMENTS + name))
-                file.inputStream().use { copyBounded(it, zip, MemoLogic.MAX_ATTACHMENT_BYTES) }
+                file.inputStream().use { copyBounded(it, zip, MemoLogic.MAX_ATTACHMENT_BYTES, isCancelled) }
                 zip.closeEntry()
             }
         }
@@ -46,14 +51,14 @@ internal object BackupArchive {
         val isZip = buffered.read() == 0x50 && buffered.read() == 0x4b
         buffered.reset()
         if (!isZip) {
-            require(readManifest(readMetadata(buffered)).isEmpty()) { "This JSON backup has no attachment files" }
+            require(readManifest(readMetadata(buffered, isCancelled)).isEmpty()) { "This JSON backup has no attachment files" }
             return emptyMap()
         }
 
         val files = mutableMapOf<String, File>()
         ZipInputStream(buffered).use { zip ->
             require(zip.nextEntry?.name == METADATA) { "The backup does not start with its metadata" }
-            val expectedFiles = readManifest(readMetadata(zip))
+            val expectedFiles = readManifest(readMetadata(zip, isCancelled))
             require(expectedFiles.size <= MAX_FILES) { "The backup has too many files" }
             zip.closeEntry()
             while (true) {
@@ -70,7 +75,7 @@ internal object BackupArchive {
                 require(staging.usableSpace > size + FREE_SPACE_MARGIN_BYTES) { "Not enough free space" }
                 val file = File(staging, name)
                 FileOutputStream(file).use { out ->
-                    copyBounded(zip, out, size)
+                    copyBounded(zip, out, size, isCancelled)
                     out.fd.sync()
                 }
                 require(file.length() == size) { "The attachment size does not match the backup" }
@@ -82,16 +87,17 @@ internal object BackupArchive {
         }
     }
 
-    private fun readMetadata(input: InputStream): String {
+    private fun readMetadata(input: InputStream, isCancelled: () -> Boolean): String {
         val out = ByteArrayOutputStream()
-        copyBounded(input, out, MAX_METADATA_BYTES)
+        copyBounded(input, out, MAX_METADATA_BYTES, isCancelled)
         return out.toString(Charsets.UTF_8.name())
     }
 
-    private fun copyBounded(input: InputStream, output: OutputStream, limit: Long) {
+    private fun copyBounded(input: InputStream, output: OutputStream, limit: Long, isCancelled: () -> Boolean) {
         val buffer = ByteArray(64 * 1024)
         var size = 0L
         while (true) {
+            if (isCancelled()) throw java.util.concurrent.CancellationException("transfer cancelled")
             val count = input.read(buffer)
             if (count < 0) break
             size += count

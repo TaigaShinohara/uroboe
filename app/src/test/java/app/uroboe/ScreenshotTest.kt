@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -106,7 +108,7 @@ class ScreenshotTest {
         assertNodeHealthy("いつか行きたい温泉リストを作る")
         // v0.20.0：普通のメモ（新しい順）と、いつかやるの箱
         assertNodeHealthy("メモ")
-        assertNodeHealthy("いつかやる（忘れかけたら上へ）")
+        assertNodeHealthy("いつかやる")
     }
 
     @Test
@@ -172,7 +174,7 @@ class ScreenshotTest {
             }
         }
         capture("home_empty")
-        assertNodeHealthy("まだメモがありません")
+        assertNodeHealthy("忘れても、だいじょうぶ")
     }
 
     @Test
@@ -193,16 +195,19 @@ class ScreenshotTest {
     }
 
     @Test
-    fun onboarding_firstPage() {
+    fun firstLaunchLargeText() {
         composeRule.setContent {
             AppShell {
-                OnboardingScreen(mode = OnboardingMode.FirstLaunch, onWrite = {}, onDismiss = {})
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    val dir = File(composeRule.activity.cacheDir, "first-large").apply { mkdirs() }
+                    UroboeApp(remember { MemoStore(dir) })
+                }
             }
         }
         capture("onboarding_first")
-        assertNodeHealthy("忘れても、だいじょうぶ")
-        assertNodeHealthy("書いてみる")
-        assertNodeHealthy("勝手には消えません。", substring = true)
+        assertNodeHealthy("忘れても、\nだいじょうぶ")
+        assertDescHealthy("新しいメモを書く")
+        assertNodeHealthy("この端末に残ります", substring = true)
     }
 
     @Test
@@ -243,7 +248,8 @@ class ScreenshotTest {
         assertNodeHealthy("忘れかけています", substring = true)
         assertNodeHealthy("そろそろやる")
         assertNodeHealthy("まだやらない")
-        assertNodeHealthy("やった")
+        composeRule.onNodeWithText("やった").assertDoesNotExist()
+        assertDescHealthy("メニューを開く")
     }
 
     /**
@@ -326,6 +332,11 @@ class ScreenshotTest {
                     onWillDo = {}, onComplete = {},
                 )
             }
+        }
+        // 非同期デコード前の代替表紙を比較対象にしない。
+        composeRule.waitUntil(10000) {
+            composeRule.onAllNodesWithContentDescription("パスポート.jpg", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
         }
         capture("home_attachments")
         assertNodeHealthy("旅行の持ち物を確認する")
@@ -437,9 +448,8 @@ class ScreenshotTest {
             }
         }
         capture("edit_largefont")
-        // v0.16.0（本人指示で一列レイアウトに変更）：1行固定の旧契約は置き換え、
-        // 「2行までで収まり、省略（…）で切れていないこと」を新しい契約とする
-        for (label in listOf("そろそろやる", "まだやらない", "普通のメモへ", "やった")) {
+        // 常設の二択は省略せず一行で表示する。
+        for (label in listOf("そろそろやる", "まだやらない")) {
             assertNodeHealthy(label)
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(label, useUnmergedTree = true)
@@ -461,7 +471,7 @@ class ScreenshotTest {
         val store = MemoStore(dir, context.applicationContext)
         composeRule.setContent { UroboeTheme(dynamicColor = false) { UroboeApp(store) } }
         capture("home_empty_chrome")
-        assertNodeHealthy("まだメモがありません")
+        assertNodeHealthy("忘れても、だいじょうぶ")
         assertDescHealthy("メニュー")
         assertDescHealthy("新しいメモを書く")
     }
@@ -556,5 +566,50 @@ class ScreenshotTest {
         }
         capture("tablet_large_font")
         assertNodeHealthy("メモ 1")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-320dpi")
+    fun searchWithFailureKeepsRecoveryAboveResults() {
+        composeRule.setContent {
+            UroboeTheme(dynamicColor = false, darkTheme = true) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                    SingleScreen(
+                        data = StoreData(TestFixtures.sampleMemos() + TestFixtures.attachmentMemo()),
+                        now = TestFixtures.NOW,
+                        saveFailed = true,
+                        searchQuery = "旅程",
+                        onOpenDetail = {}, onDefer = {}, onMoveToNormal = {}, onMoveToSomedayBox = {},
+                        onRequestDelete = {}, onWillDo = {}, onComplete = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(10000) {
+            composeRule.onAllNodesWithText("旅程.pdf").fetchSemanticsNodes().isNotEmpty()
+        }
+        capture("search_failure")
+        assertNodeHealthy("再保存")
+        assertNodeHealthy("旅程.pdf")
+        composeRule.onNodeWithText("そろそろやる").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-320dpi")
+    fun writingCompactZoom() {
+        composeRule.setContent {
+            AppShell {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    WriteScreen(
+                        createdId = 1L, createdMemo = TestFixtures.dueMemo().copy(id = 1L, body = "牛乳を買う"),
+                        onCreatedIdChange = {}, onDismiss = {}, onCreate = { 1L }, onUpdate = { _, _ -> },
+                        onDiscardNew = { true }, onCreateWithBlock = { 1L },
+                    )
+                }
+            }
+        }
+        capture("write_compact")
+        assertDescHealthy("ファイルを追加")
+        assertDescHealthy("完了、一覧に戻る")
     }
 }

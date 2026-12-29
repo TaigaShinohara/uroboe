@@ -145,19 +145,24 @@ fun PlainHeaderBar(
     canUndo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onReroll: (() -> Unit)? = null,
+    writing: Boolean = false,
     preview: @Composable () -> Unit = {},
 ) {
     TopAppBar(
         title = preview,
         navigationIcon = {
-            IconButton(onClick = onBack) {
+            if (writing) {
+                TextButton(onClick = onBack, modifier = Modifier.semantics { contentDescription = "完了、一覧に戻る" }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    Text("完了")
+                }
+            } else IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "前の画面に戻る")
             }
         },
         actions = {
-            if (onUndo != null) {
+            if (onUndo != null && canUndo) {
                 TextButton(
-                    enabled = canUndo,
                     onClick = onUndo,
                     modifier = Modifier.semantics { contentDescription = "編集を1つ元に戻す" },
                 ) { Text("戻す") }

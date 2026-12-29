@@ -36,4 +36,24 @@ class ReminderDeliveryTest {
         assertEquals(0, manager.activeNotifications.size)
         Reminder.setEnabled(context, false)
     }
+
+    @Test
+    fun blockedChannelDoesNotConsumeReminderAndOpensItsSettings() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        shadowOf(manager).setNotificationsEnabled(true)
+        manager.createNotificationChannel(android.app.NotificationChannel(
+            "reminder", "夕方のお知らせ", NotificationManager.IMPORTANCE_NONE,
+        ))
+        assertFalse(Reminder.canDeliver(context))
+        assertEquals(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, Reminder.settingsIntent(context).action)
+        val store = MemoStoreHolder.get(context)
+        val earlier = store.effectiveNow() - 4 * MemoLogic.DAY_MS
+        val memo = store.addMemo("本文", now = earlier)
+        store.setLowPriority(memo.id, false, earlier)
+        Reminder.setEnabled(context, true)
+        Reminder.fire(context)
+        assertFalse(context.getSharedPreferences("uroboe_prefs", Context.MODE_PRIVATE).contains("reminder_last_date"))
+        Reminder.setEnabled(context, false)
+    }
 }

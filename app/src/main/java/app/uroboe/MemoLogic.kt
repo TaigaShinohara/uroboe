@@ -268,32 +268,59 @@ object MemoLogic {
      * 対象は 本文・質問・答え・添付のファイル名・ブロックの文字（見出し・本文・チェック項目・タブ・表のセル）。
      * 検索は「探す」ための小さな入口で、並び順や浮上には一切影響しない（分類・タグは作らない方針のまま）。
      */
-    fun matchesQuery(memo: Memo, query: String): Boolean {
-        val tokens = normalizeForSearch(query).split(' ').filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return true
-        val haystack = normalizeForSearch(searchableText(memo))
-        return tokens.all { haystack.contains(it) }
-    }
+    fun matchesQuery(memo: Memo, query: String): Boolean = SearchQuery(query).matches(memo)
 
+    private val whitespace = Regex("\\s+")
     private fun normalizeForSearch(text: String): String =
         java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
-            .lowercase()
-            .replace('\u3000', ' ')
-            .replace(Regex("\\s+"), " ")
-            .trim()
+            .lowercase().replace(whitespace, " ").trim()
 
-    private fun searchableText(memo: Memo): String = buildList {
-        add(memo.body)
-        memo.question?.let { add(it) }
-        memo.answer?.let { add(it) }
-        memo.attachments.forEach { add(it.fileName) }
-        memo.blocks.forEach { b ->
-            add(b.title); add(b.text)
-            b.items.forEach { add(it.text) }
-            b.tabs.forEach { add(it.title); add(it.text) }
-            b.cells.forEach { row -> row.forEach { add(it) } }
+    /** 検索語の正規化は一度だけ。抜粋は画面に入る候補の分だけ作る。 */
+    internal class SearchQuery(query: String) {
+        private val tokens = normalizeForSearch(query).split(' ').filter { it.isNotEmpty() }
+
+        private fun fields(memo: Memo): Sequence<String> = sequence {
+            yield(memo.body)
+            memo.question?.let { yield(it) }
+            memo.attachments.forEach { yield(it.fileName) }
+            memo.blocks.forEach { block ->
+                yield(block.title)
+                yield(block.text)
+                block.items.forEach { yield(it.text) }
+                block.tabs.forEach { yield(it.title); yield(it.text) }
+                block.cells.forEach { yieldAll(it) }
+            }
         }
-    }.joinToString(" ")
+
+        fun matches(memo: Memo): Boolean {
+            if (tokens.isEmpty()) return true
+            val body = if (memo.blocks.isEmpty() && memo.attachments.isEmpty() && !memo.isQuiz) memo.body
+                else fields(memo).plus(memo.answer.orEmpty()).joinToString(" ")
+            val text = normalizeForSearch(body)
+            return tokens.all(text::contains)
+        }
+
+        fun excerpt(memo: Memo): String? {
+            if (tokens.isEmpty()) return null
+            val title = normalizeForSearch(memo.title)
+            val needle = tokens.firstOrNull { it !in title.take(20) } ?: return null
+            for (field in fields(memo)) {
+                if (field.isBlank()) continue
+                for (line in field.lineSequence()) {
+                    val trimmed = line.trim()
+                    val index = normalizeForSearch(trimmed).indexOf(needle)
+                    if (index < 0) continue
+                    // 正規化で幅や文字数が変わっても原文を表示する。
+                    val position = trimmed.indexOf(needle, ignoreCase = true)
+                    if (position < 0 && index > 20) return "「$needle」に一致"
+                    val start = (position - 12).coerceAtLeast(0)
+                    return if (start == 0) trimmed else "…" + trimmed.drop(start)
+                }
+            }
+            // 答えは詳細で明示的に開くまで、読み上げにも載せない。
+            return if (memo.isQuiz) "答えに一致" else null
+        }
+    }
 
     /** 忘却曲線の節目に到達し、「忘れかけ」として上へ浮かぶべき状態か。 */
     fun isDueForReview(memo: Memo, now: Long): Boolean =
@@ -444,7 +471,10 @@ object MemoLogic {
     const val WILL_DO_RESULT = "「そろそろやる」に決めました"
     const val CLEAR_WILL_DO_RESULT = "上から外しました"
     const val NORMAL_RESULT = "普通のメモに戻しました"
-    const val SOMEDAY_OFFER = "忘れかけた頃に、また見ますか？"
+    fun somedayOffer(memo: Memo): String {
+        val title = memo.title.let { if (it.length <= 14) it else it.take(14).trimEnd { c -> c.isHighSurrogate() } + "…" }
+        return "「$title」を3日後にまた見ますか？"
+    }
 
     /** 「やった」の結果。いつの自分の「いつか」が終わったのかを返す。 */
     fun completeResultLabel(memo: Memo, now: Long): String {
@@ -554,7 +584,7 @@ object MemoLogic {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         var best: Reunion? = null
         for (memo in memos) {
-            if (memo.lowPriority) continue
+            if (memo.lowPriority || memo.willDoAt != null) continue
             if (reunionDismissKey(memo, now, zone) in dismissed) continue
             val created = writtenLocalDate(memo, zone)
             val years = today.year - created.year

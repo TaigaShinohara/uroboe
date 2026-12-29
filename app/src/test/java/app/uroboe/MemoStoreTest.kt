@@ -877,4 +877,108 @@ class MemoStoreTest {
         assertEquals(files.keys, restored.attachments.map { reopened.attachmentFile(it).readText() }.toSet())
         assertTrue(restored.attachments.any { it.id == restored.blocks.single { b -> b.type == BlockType.PLAYER }.attachmentId })
     }
+
+    @Test
+    fun failedFirstSaveCanRetryWithoutEditingOrOffering() {
+        val dir = tmpDir.newFolder("first_retry")
+        val store = MemoStore(dir)
+        val obstacle = File(dir, "memos.json.tmp")
+        assertTrue(obstacle.mkdir())
+        val memo = store.addMemo("再試行")
+        assertTrue(store.lastSaveFailed.value)
+        store.postSomedayOffer(memo.id)
+        assertNull(store.notice.value)
+        assertFalse(store.retrySave())
+        assertTrue(obstacle.delete())
+        assertTrue(store.retrySave())
+        assertFalse(store.lastSaveFailed.value)
+        assertEquals("再試行", MemoStore(dir).data.value.memos.single().body)
+    }
+
+    @Test
+    fun removingOnlyAttachmentThenLeavingDraftStillAllowsUndo() {
+        val dir = tmpDir.newFolder("empty_attachment")
+        val store = MemoStore(dir)
+        val (id, att) = requireNotNull(store.importIntoDraft("", byteArrayOf(3).inputStream(), "a.pdf", "application/pdf"))
+        assertTrue(store.removeAttachment(id, att.id))
+        assertTrue(store.discardEmptyDraft(id))
+        assertTrue(store.data.value.memos.isEmpty())
+        store.postSomedayOffer(store.addMemo("別件").id)
+        assertTrue(store.notice.value!!.restoresAttachments)
+        assertTrue(store.undoLatestNotice())
+        val restored = MemoStore(dir).data.value.memos.single { it.id == id }
+        assertEquals(att.id, restored.attachments.single().id)
+    }
+
+    @Test
+    fun cancellingMidCopyLeavesNeitherAnEmptyMemoNorAStagedFile() {
+        val dir = tmpDir.newFolder("interrupt")
+        val store = MemoStore(dir)
+        val bytes = ByteArray(192 * 1024)
+        var checks = 0
+        assertNull(store.importIntoDraft("", bytes.inputStream(), "a.mp4", "video/mp4") { ++checks > 1 })
+        assertTrue(store.data.value.memos.isEmpty())
+        assertTrue(dir.listFiles().orEmpty().none { it.extension == "part" })
+        val id = requireNotNull(store.importIntoDraft("", bytes.inputStream(), "a.mp4", "video/mp4")).first
+        checks = 0
+        assertNull(store.importAttachment(id, bytes.inputStream(), "b.mp4", "video/mp4") { ++checks > 1 })
+        assertEquals(1, store.data.value.memos.single().attachments.size)
+        val out = java.io.ByteArrayOutputStream()
+        checks = 0
+        val error = runCatching { store.writeBackup(out) { ++checks > 3 } }.exceptionOrNull()
+        assertTrue(error is java.util.concurrent.CancellationException)
+        val archive = java.io.ByteArrayOutputStream().also { store.writeBackup(it) }
+        val targetDir = tmpDir.newFolder("cancelled_restore")
+        val target = MemoStore(targetDir)
+        checks = 0
+        val restore = runCatching { target.restoreBackup(archive.toByteArray().inputStream()) { ++checks > 4 } }
+        assertTrue(restore.exceptionOrNull() is java.util.concurrent.CancellationException)
+        assertTrue(target.data.value.memos.isEmpty())
+        assertTrue(targetDir.listFiles().orEmpty().none { it.name.startsWith("uroboe-restore-") })
+        assertEquals(1, target.restoreBackup(archive.toByteArray().inputStream()))
+    }
+
+    @Test
+    fun unreadableStoreIsNotMistakenForTheFirstLaunch() {
+        val dir = tmpDir.newFolder("load_warning")
+        File(dir, "memos.json").writeText("broken")
+        val store = MemoStore(dir)
+        assertTrue(store.notice.value?.text?.contains("バックアップ") == true)
+        assertTrue(dir.listFiles().orEmpty().any { it.name.startsWith("memos.json.corrupt-") })
+    }
+
+    @Test
+    fun failedChangeRetainsUndoWithoutReportingSuccess() {
+        val dir = tmpDir.newFolder("notice_save")
+        val store = MemoStore(dir)
+        val memo = store.addMemo("旅行")
+        val obstacle = File(dir, "memos.json.tmp")
+        assertTrue(obstacle.mkdir())
+        store.setLowPriority(memo.id, false)
+        store.postNotice(MemoLogic.somedayResultLabel, "元に戻す", memo)
+        val notice = requireNotNull(store.notice.value)
+        assertEquals("この変更は未保存です", notice.text)
+        assertTrue(obstacle.delete())
+        assertTrue(store.retrySave())
+        assertEquals(MemoLogic.somedayResultLabel, store.notice.value?.text)
+        assertTrue(store.undoLatestNotice(notice.id))
+        assertTrue(MemoStore(dir).data.value.memos.single().lowPriority)
+    }
+
+    @Test
+    fun attachmentUndoNeverBringsBackReplacedPlayerMedia() {
+        val store = MemoStore(tmpDir.newFolder())
+        val memo = store.addMemo("曲", blocks = listOf(MemoBlock("player", BlockType.PLAYER)))
+        fun attach(name: String, block: String? = null) = requireNotNull(store.importAttachment(
+            memo.id, byteArrayOf(1).inputStream(), name, "audio/mp4", playerBlockId = block,
+        ))
+        attach("old", "player")
+        val removed = attach("removed")
+        assertTrue(store.removeAttachment(memo.id, removed.id))
+        val new = attach("new", "player")
+        assertTrue(store.undoLatestNotice())
+        val current = store.data.value.memos.single()
+        assertEquals(listOf(new.id, removed.id), current.attachments.map { it.id })
+        assertEquals(new.id, current.blocks.single().attachmentId)
+    }
 }

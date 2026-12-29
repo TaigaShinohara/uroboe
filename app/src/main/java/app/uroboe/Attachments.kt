@@ -248,7 +248,7 @@ fun AttachmentEditorList(
                         .padding(vertical = 4.dp)
                         .clip(MaterialTheme.shapes.medium)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { onOpen(att) }
+                        .clickable(onClickLabel = "添付を開く") { onOpen(att) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -273,7 +273,7 @@ fun AttachmentEditorList(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            sizeLabel(att.sizeBytes) + " ・ タップで開く",
+                            sizeLabel(att.sizeBytes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -289,7 +289,7 @@ fun AttachmentEditorList(
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
             title = { Text("この添付を外しますか？") },
-            text = { Text("一覧から外します。ファイルはすぐには消さず、直後なら元に戻せます。") },
+            text = { Text(target.fileName, maxLines = 3, overflow = TextOverflow.Ellipsis) },
             confirmButton = {
                 UroboeButton(onClick = {
                     pendingRemoval = null
@@ -347,12 +347,12 @@ internal fun importUris(
             resolver.openInputStream(uri)?.use { stream ->
                 val id = destination
                 if (id == null) {
-                    store.importIntoDraft(draftBody, stream, name, mime)?.also {
+                    store.importIntoDraft(draftBody, stream, name, mime, isCancelled = isCancelled)?.also {
                         destination = it.first
                         onDraftCreated(it.first)
                     }?.second
                 } else {
-                    store.importAttachment(id, stream, name, mime, playerBlockId = playerBlockId)
+                    store.importAttachment(id, stream, name, mime, playerBlockId = playerBlockId, isCancelled = isCancelled)
                 }
             }
         }.getOrNull()

@@ -72,17 +72,19 @@ class ValueJourneyTest {
         start()
         see("忘れても、だいじょうぶ")
         shot("01_first")
-        tap("書いてみる")
+        tap("メモを書く")
         composeRule.onNode(hasSetTextAction()).performTextInput("ギターの弦を張り替える")
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
 
-        see(MemoLogic.SOMEDAY_OFFER)
+        see("「ギターの弦を張り替える」を3日後にまた見ますか？")
         shot("02_written")
         tap("いつかやるへ")
         see("預かりました。3日後に浮かびます")
         see("あと3日で浮かびます")
-        see("浮かんだ日は、夕方にお知らせしますか？")
+        absent("浮かんだ日は、夕方にお知らせしますか？")
         shot("03_entrusted")
+        composeRule.runOnIdle { store.value.dismissNotice() }
+        see("浮かんだ日は、夕方にお知らせしますか？")
         tap("いらない")
         absent("浮かんだ日は、夕方にお知らせしますか？")
 
