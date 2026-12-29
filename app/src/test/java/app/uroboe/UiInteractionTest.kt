@@ -2,6 +2,12 @@ package app.uroboe
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
@@ -737,6 +743,43 @@ class UiInteractionTest {
         reopened.flushPendingSave()
         assertEquals("復帰後も残す", MemoStore(dir).data.value.memos.single().body)
         composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationDenialEndsThePromptUntilTheUserTriesAgain() {
+        val activity = composeRule.activity
+        org.robolectric.Shadows.shadowOf(activity.application)
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        var requests = 0
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    requests++
+                    dispatchResult(requestCode, false)
+                }
+            }
+        }
+        val store = MemoStore(activity)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                UroboeTheme { UroboeApp(store) }
+            }
+        }
+        fun requestReminder() {
+            composeRule.onNodeWithContentDescription("メニュー").performClick()
+            composeRule.onNodeWithText("夕方のお知らせ").performClick()
+        }
+        requestReminder()
+        composeRule.onNodeWithText("設定を開く").assertDoesNotExist()
+        composeRule.onNodeWithText("夕方のお知らせはオフです").assertIsDisplayed()
+        assertEquals(false, Reminder.isEnabled(activity))
+        requestReminder()
+        composeRule.onNodeWithText("設定を開く").assertIsDisplayed()
+        composeRule.onNodeWithText("今はしない").performClick()
+        assertEquals(1, requests)
+        assertEquals(false, Reminder.isEnabled(activity))
     }
 
     @Test

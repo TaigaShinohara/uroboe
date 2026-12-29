@@ -255,7 +255,9 @@ fun UroboeApp(store: MemoStore) {
         store.postNotice("新しく浮かんだ日の夕方にお知らせします")
     }
     val reminderPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) enableReminder() else askNotificationSettings = true
+        // 拒否やキャンセルはここで完了。再びオンを選んだ時だけ設定への道を示す。
+        prefs.edit().putBoolean("reminder_permission_declined", !granted).apply()
+        if (granted) enableReminder() else store.postNotice("夕方のお知らせはオフです")
     }
     val toggleReminder = {
         reminderOffered = true
@@ -269,7 +271,8 @@ fun UroboeApp(store: MemoStore) {
             }
             Reminder.ToggleStep.TurnOn -> enableReminder()
             Reminder.ToggleStep.NeedPermission -> {
-                val launched = Build.VERSION.SDK_INT >= 33 && runCatching {
+                val declined = prefs.getBoolean("reminder_permission_declined", false)
+                val launched = !declined && Build.VERSION.SDK_INT >= 33 && runCatching {
                     reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }.isSuccess
                 if (!launched) askNotificationSettings = true
@@ -1026,7 +1029,7 @@ fun UroboeApp(store: MemoStore) {
     if (askNotificationSettings) {
         AlertDialog(
             onDismissRequest = { askNotificationSettings = false },
-            title = { Text("通知をオンにできませんでした") },
+            title = { Text("通知の許可が必要です") },
             text = {
                 Text("端末の設定で通知を許可すると、新しくメモが浮かんだ日の夕方にお知らせします。")
             },
