@@ -45,4 +45,23 @@ class SearchTest {
         assertTrue(MemoLogic.matchesQuery(m, "買い物"))
         assertEquals(false, MemoLogic.matchesQuery(m, "卵"))
     }
+
+    @Test
+    fun relevantLineOrBlockIsVisibleButAnswersStayConcealed() {
+        val query = MemoLogic.SearchQuery("買い物 牛乳")
+        val checklist = memo("買い物", MemoBlock("c", BlockType.CHECK, items = listOf(CheckItem("低脂肪牛乳"))))
+        assertTrue(query.matches(checklist))
+        assertEquals("低脂肪牛乳", query.excerpt(checklist))
+        assertEquals("低脂肪牛乳", query.excerpt(memo("買い物\nパン\n低脂肪牛乳")))
+        val quiz = memo("").copy(question = "買い物", answer = "牛乳")
+        assertTrue(query.matches(quiz))
+        assertEquals("答えに一致", query.excerpt(quiz))
+    }
+
+    @Test
+    fun declaredMemoNeedsNoSecondDecisionOnItsAnniversary() {
+        val day = MemoLogic.DAY_MS
+        val note = memo("約束").copy(willDoAt = t0 + day)
+        assertEquals(null, MemoLogic.reunionOfToday(listOf(note), t0 + 100 * day, java.time.ZoneOffset.UTC))
+    }
 }

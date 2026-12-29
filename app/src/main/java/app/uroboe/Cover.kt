@@ -290,11 +290,12 @@ fun CoverHeaderBand(
     canUndo: Boolean = false,
     onUndo: (() -> Unit)? = null,
     onMenu: (() -> Unit)? = null,
+    writing: Boolean = false,
 ) {
     // v0.20.1：色と模様は coverKey で固定し、頭文字は一覧と同じく今の題名から取る
     val spec = CoverLogic.specFor(memo.id, memo.title, memo.coverSeed, memo.coverKey)
     Column {
-        PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll) {
+        PlainHeaderBar(onBack, onMenu, canUndo, onUndo, onReroll, writing) {
             if (compact) {
                 CoverArt(spec, Modifier.width(96.dp).height(56.dp).clip(MaterialTheme.shapes.small), band = true, thumbnail = true)
             }

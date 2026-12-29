@@ -2,8 +2,14 @@ package app.uroboe
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -62,7 +68,7 @@ class UiInteractionTest {
     fun searchCanBeClosedToRestoreTheList() {
         openNewMemo()
         composeRule.onNode(hasSetTextAction()).performTextInput("検索用メモ")
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
         composeRule.onNodeWithContentDescription("検索").performClick()
         composeRule.onNode(hasSetTextAction()).performTextInput("該当なし")
         composeRule.onNodeWithText("検索用メモ").assertDoesNotExist()
@@ -95,7 +101,7 @@ class UiInteractionTest {
     fun completingLastSearchResultClearsSearchEvenAfterUndo() {
         val store = openNewMemo()
         composeRule.onNode(hasSetTextAction()).performTextInput("終了")
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
         composeRule.onNodeWithContentDescription("検索").performClick()
         composeRule.onNode(hasSetTextAction()).performTextInput("終了")
         composeRule.runOnIdle { check(store.completeMemo(store.data.value.memos.single().id, "完了")) }
@@ -149,7 +155,7 @@ class UiInteractionTest {
         }
         composeRule.onNodeWithText("添付.pdf").assertIsDisplayed()
         composeRule.onNode(hasSetTextAction()).performTextClearance()
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
 
         val stored = MemoStore(composeRule.activity).data.value.memos.single()
         assertEquals("", stored.body)
@@ -212,7 +218,7 @@ class UiInteractionTest {
             }
         }
         composeRule.onNodeWithText("うろぼえ").assertIsDisplayed()
-        composeRule.onNodeWithText("まだメモがありません").assertIsDisplayed()
+        composeRule.onNodeWithText("忘れても、だいじょうぶ").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("メニュー").assertIsDisplayed()
         composeRule.onAllNodesWithText("その他").assertCountEquals(0)
     }
@@ -302,7 +308,7 @@ class UiInteractionTest {
             }
         }
         composeRule.onNodeWithContentDescription("メニュー").performClick()
-        composeRule.onNodeWithText("表紙：オン（タップでオフ）").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("表紙").assertIsDisplayed().assertIsOn().performClick()
         assertTrue(toggled)
     }
 
@@ -412,23 +418,17 @@ class UiInteractionTest {
     }
 
     @Test
-    fun onboarding_startWriting_andReplayJustCloses() {
-        var wrote = false
-        var dismissed = false
-        composeRule.setContent {
-            UroboeTheme {
-                OnboardingScreen(
-                    mode = OnboardingMode.FirstLaunch,
-                    onWrite = { wrote = true },
-                    onDismiss = { dismissed = true },
-                )
-            }
-        }
+    fun emptyHomeOpensGuideOrRestoreWithoutStartingADraft() {
+        val store = MemoStore(composeRule.activity)
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        composeRule.onNodeWithContentDescription("メニュー").performClick()
+        composeRule.onNodeWithText("データを復元する").assertIsDisplayed()
+        composeRule.onNodeWithText("このアプリについて").performClick()
+        composeRule.onNodeWithText("使い方を見る").performClick()
+        composeRule.onNodeWithText("メモの使い方").assertIsDisplayed()
+        composeRule.onNodeWithText("とじる").performScrollTo().performClick()
         composeRule.onNodeWithText("忘れても、だいじょうぶ").assertIsDisplayed()
-        composeRule.onAllNodesWithText("どのタイプに近い？").assertCountEquals(0)
-        composeRule.onNodeWithText("書いてみる").performClick()
-        assertTrue(wrote)
-        assertTrue(!dismissed)
+        assertTrue(store.data.value.memos.isEmpty())
     }
 
     @Test
@@ -438,12 +438,12 @@ class UiInteractionTest {
         val dir = java.io.File(context.cacheDir, "first-launch-${System.nanoTime()}").apply { mkdirs() }
         val store = MemoStore(dir, context.applicationContext)
         composeRule.setContent { UroboeTheme { UroboeApp(store) } }
-        composeRule.onNodeWithText("書いてみる").performClick()
+        composeRule.onNodeWithText("メモを書く").performClick()
         composeRule.onNodeWithText("思いついたことを、ここに").assertIsDisplayed()
-        composeRule.onNodeWithText("戻ると、保存されます。").assertIsDisplayed()
+        composeRule.onNodeWithText("自動保存").assertIsDisplayed()
         composeRule.onNodeWithText("写真", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNode(hasSetTextAction()).performTextInput("牛乳を買う")
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
         composeRule.onNodeWithText("牛乳を買う").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("メニュー").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("新しいメモを書く").assertIsDisplayed()
@@ -480,7 +480,7 @@ class UiInteractionTest {
         composeRule.onNode(hasSetTextAction()).performTextInput("3")
         composeRule.onNodeWithContentDescription("編集を1つ元に戻す").performClick()
         assertEquals("元の本文", currentMemo.body)
-        composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertDoesNotExist()
     }
 
     // v0.18.0：開いたメモのヘッダーにメニューがあり、各種操作に配線されている
@@ -517,7 +517,7 @@ class UiInteractionTest {
     fun coverDetailSurvivesCancelledBackAndReopens() {
         val store = openNewMemo()
         composeRule.onNode(hasSetTextAction()).performTextInput("表紙の往復")
-        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
         composeRule.onNodeWithText("表紙の往復").performClick()
         composeRule.onNodeWithContentDescription("メニューを開く").assertIsDisplayed()
         val dispatcher = composeRule.activity.onBackPressedDispatcher
@@ -572,5 +572,228 @@ class UiInteractionTest {
         BlockType.entries.forEach {
             composeRule.onNodeWithText(MemoLogic.blockTypeLabel(it)).performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun searchKeepsItsPlaceOnCancelButRevealsNewWriting() {
+        val store = openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("古いメモ")
+        composeRule.onNodeWithText("完了").performClick()
+        composeRule.onNodeWithContentDescription("検索").performClick()
+        composeRule.onNodeWithText("いつかやるへ").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextInput("無関係")
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodesWithText("一致するメモがありません").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("新しいメモを書く").performClick()
+        composeRule.onNodeWithContentDescription("前の画面に戻る").performClick()
+        composeRule.onNodeWithContentDescription("検索を閉じる").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("新しいメモを書く").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("新しいメモ")
+        composeRule.onNodeWithText("完了").performClick()
+        composeRule.onNodeWithContentDescription("検索を閉じる").assertDoesNotExist()
+        composeRule.onNodeWithText("新しいメモ").assertIsDisplayed()
+        assertEquals(2, store.data.value.memos.size)
+    }
+
+    @Test
+    fun filledRowRequiresConfirmationAndCanBeKept() {
+        showBlock(MemoBlock("rows", BlockType.CELLS, cells = listOf(listOf("残す"), listOf(""))))
+        composeRule.onNodeWithContentDescription("1行目を削除").performClick()
+        composeRule.onNodeWithText("やめる").performClick()
+        composeRule.onNodeWithText("残す").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("2行目を削除").performClick()
+        composeRule.onNodeWithContentDescription("2行1列").assertDoesNotExist()
+        composeRule.onNodeWithText("残す").assertIsDisplayed()
+    }
+
+    @Test
+    fun checkedItemCannotDisappearWithOneAccidentalTap() {
+        showBlock(MemoBlock("checks", BlockType.CHECK, items = listOf(CheckItem("充電器", true))))
+        composeRule.onNodeWithContentDescription("1番目の項目を削除").performClick()
+        composeRule.onNodeWithText("やめる").performClick()
+        composeRule.onNodeWithText("充電器").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("1番目の項目を削除").performClick()
+        composeRule.onNodeWithText("削除する").performClick()
+        composeRule.onNodeWithText("充電器").assertDoesNotExist()
+    }
+
+    @Test
+    fun attachmentUndoIsAvailableBeforeLeavingEditor() {
+        val store = openNewMemo()
+        composeRule.onNode(hasSetTextAction()).performTextInput("領収書")
+        val id = store.data.value.memos.single().id
+        composeRule.runOnIdle {
+            requireNotNull(store.importAttachment(id, byteArrayOf(1).inputStream(), "領収書.pdf", "application/pdf"))
+        }
+        composeRule.onNodeWithText("外す").performClick()
+        composeRule.onNode(androidx.compose.ui.test.hasText("外す") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
+        composeRule.onNodeWithText("元に戻す").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("領収書.pdf").assertIsDisplayed()
+        assertEquals(1, store.data.value.memos.single().attachments.size)
+    }
+
+    @Test
+    fun openingSearchDoesNotAskForDecisionsAndShowsAllMatchesOnce() {
+        val memos = (0 until 1500).map { index ->
+            TestFixtures.dueMemo().copy(id = 100L + index, body = "記録 $index\n中身の目印")
+        }
+        composeRule.setContent {
+            UroboeTheme {
+                SingleScreen(
+                    data = StoreData(memos),
+                    now = TestFixtures.NOW,
+                    saveFailed = false,
+                    searchOpen = true,
+                    searchQuery = "１４９９ 目印",
+                    reminderOffer = true,
+                    onOpenDetail = {}, onDefer = {}, onMoveToNormal = {},
+                    onMoveToSomedayBox = {}, onRequestDelete = {},
+                    onWillDo = {}, onComplete = {},
+                )
+            }
+        }
+        composeRule.waitUntil(10000) {
+            composeRule.onAllNodesWithText("記録 1499").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("記録 1499").assertIsDisplayed()
+        composeRule.onNodeWithText("中身の目印").assertIsDisplayed()
+        composeRule.onNodeWithText("そろそろやる").assertDoesNotExist()
+        composeRule.onNodeWithText("お知らせして").assertDoesNotExist()
+    }
+
+    @Test
+    fun firstCharacterDoesNotMoveTheFieldOrAddActions() {
+        openNewMemo()
+        fun positions() = listOf(
+            composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top,
+            composeRule.onNodeWithContentDescription("ファイルを追加").fetchSemanticsNode().boundsInRoot.top,
+        )
+        val before = positions()
+        composeRule.onNode(hasSetTextAction()).performTextInput("雨")
+        composeRule.onNodeWithText("完了", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(before, positions())
+    }
+
+    @Test
+    fun slowLoadCanFailAndRetryWithoutShowingAnEmptyHome() {
+        val store = MemoStore(composeRule.activity)
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        composeRule.setContent {
+            UroboeTheme {
+                LoadMemos(null, {
+                    if (attempts.incrementAndGet() == 1) {
+                        gate.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                        throw java.io.IOException()
+                    }
+                    store
+                }) { UroboeApp(it) }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(240)
+        composeRule.onNodeWithContentDescription("読み込み中").assertIsDisplayed()
+        composeRule.onNodeWithText("メモを書く").assertDoesNotExist()
+        gate.countDown()
+        fun awaitText(text: String) = composeRule.waitUntil(10000) {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitText("もう一度読み込む")
+        composeRule.onNodeWithText("もう一度読み込む").performClick()
+        awaitText("メモを書く")
+        assertEquals(2, attempts.get())
+    }
+
+    @Test
+    fun modalDoesNotConsumeTimeForUndo() {
+        val store = MemoStore(composeRule.activity)
+        val done = store.addMemo("完了するメモ")
+        store.addMemo("もう一つ")
+        composeRule.setContent { UroboeTheme { UroboeApp(store) } }
+        composeRule.runOnIdle { check(store.completeMemo(done.id, "片づけました")) }
+        composeRule.onNodeWithText("もう一つ").performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.onNodeWithText("削除する").assertExists()
+        composeRule.mainClock.advanceTimeBy(12000)
+        assertEquals(done.id, store.notice.value?.snapshot?.id)
+        composeRule.runOnIdle { check(store.undoLatestNotice()) }
+        assertEquals(2, store.data.value.memos.size)
+    }
+
+    @Test
+    fun restoredEditorReappliesUnsavedInputAndKeepsUndo() {
+        val dir = composeRule.activity.cacheDir.resolve("editor-restore").apply { mkdirs() }
+        val original = MemoStore(dir).addMemo("元の本文")
+        val reopened = MemoStore(dir)
+        var afterRestore = false
+        val state = androidx.compose.ui.test.junit4.StateRestorationTester(composeRule)
+        state.setContent {
+            UroboeTheme {
+                EditScreen(
+                    memo = original, now = TestFixtures.NOW, onBack = {},
+                    onEdit = { body, q, a -> if (afterRestore) reopened.editBody(original.id, body, q, a) },
+                    onWillDo = {}, onDefer = {}, onComplete = {}, onToggleLowPriority = {}, onRequestDelete = {},
+                )
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.onNode(hasSetTextAction()).performTextInput("復帰後も残す")
+        afterRestore = true
+        state.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+        reopened.flushPendingSave()
+        assertEquals("復帰後も残す", MemoStore(dir).data.value.memos.single().body)
+        composeRule.onNodeWithContentDescription("編集を1つ元に戻す").assertIsDisplayed()
+    }
+
+    @Test
+    fun notificationDenialEndsThePromptUntilTheUserTriesAgain() {
+        val activity = composeRule.activity
+        org.robolectric.Shadows.shadowOf(activity.application)
+            .denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        var requests = 0
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    requests++
+                    dispatchResult(requestCode, false)
+                }
+            }
+        }
+        val store = MemoStore(activity)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                UroboeTheme { UroboeApp(store) }
+            }
+        }
+        fun requestReminder() {
+            composeRule.onNodeWithContentDescription("メニュー").performClick()
+            composeRule.onNodeWithText("夕方のお知らせ").performClick()
+        }
+        requestReminder()
+        composeRule.onNodeWithText("設定を開く").assertDoesNotExist()
+        composeRule.onNodeWithText("夕方のお知らせはオフです").assertIsDisplayed()
+        assertEquals(false, Reminder.isEnabled(activity))
+        requestReminder()
+        composeRule.onNodeWithText("設定を開く").assertIsDisplayed()
+        composeRule.onNodeWithText("今はしない").performClick()
+        assertEquals(1, requests)
+        assertEquals(false, Reminder.isEnabled(activity))
+    }
+
+    @Test
+    fun editsArrivingBeforeTheNextFrameStayInOneMemo() {
+        val store = openNewMemo()
+        // 次の描画を待たずに、入力中の文字列が連続で置き換わる場合。
+        composeRule.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) { setText ->
+            for (value in listOf("T", "Te", "Tea", "Tea と", "Tea とお茶")) {
+                setText(androidx.compose.ui.text.AnnotatedString(value))
+            }
+        }
+        composeRule.onNodeWithContentDescription("完了、一覧に戻る").performClick()
+        assertEquals(listOf("Tea とお茶"), store.data.value.memos.map { it.body })
+        val loaded = MemoStore(composeRule.activity)
+        assertEquals(listOf("Tea とお茶"), loaded.data.value.memos.map { it.body })
     }
 }

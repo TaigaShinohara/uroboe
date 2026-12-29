@@ -136,12 +136,14 @@ private fun BlockTextField(
         textStyle = (if (bold) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge)
             .copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier,
+        modifier = modifier.heightIn(min = 48.dp),
         decorationBox = { inner ->
-            if (value.isEmpty()) {
-                Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                inner()
             }
-            inner()
         },
     )
 }
@@ -202,8 +204,8 @@ fun BlocksSection(
     onPickPlayerMedia: (String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
     onNewBlockId: () -> String,
-    // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンのみで一列に並べる。
-    // 両方渡されたときだけ、その一列（AddActionsRow）をこのセクションの末尾に出す。
+    // v0.16.0（本人指示）：写真／ファイル／ブロック追加はアイコンとラベルで一列に並べる。
+    // 両方渡されたときだけ、その一列（AddActionsRow）を部品より前に出す。
     onAddPhoto: (() -> Unit)? = null,
     onAddFile: (() -> Unit)? = null,
 ) {
@@ -217,13 +219,21 @@ fun BlocksSection(
         // ブロックが多いメモでも追加ボタンが画面外に沈まないようにする）
         if (onAddPhoto != null && onAddFile != null) {
             AddActionsRow(
+                canAddBlock = blocks.size < 40,
+                canAttach = memo.attachments.size < MemoLogic.MAX_ATTACHMENTS,
                 onAddPhoto = onAddPhoto,
                 onAddFile = onAddFile,
                 onAddBlock = { type ->
                     if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
                 },
             )
+            if (memo.attachments.size >= MemoLogic.MAX_ATTACHMENTS) {
+                Text("添付は10件までです", style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(10.dp))
+        }
+        if (blocks.size >= 40) {
+            Text("部品は40個までです", style = MaterialTheme.typography.bodySmall)
         }
         val existing = remember(memo.id) { blocks.map { it.id }.toSet() }
         for (block in blocks) {
@@ -244,13 +254,10 @@ fun BlocksSection(
                 }
             }
         }
-        if (onAddPhoto == null || onAddFile == null) {
+        if ((onAddPhoto == null || onAddFile == null) && blocks.size < 40) {
             BlockAddButton("部品を追加") { type ->
                 if (blocks.size < 40) onBlocksChange(blocks + MemoLogic.newBlock(type, onNewBlockId()))
             }
-        }
-        if (blocks.size >= 40) {
-            Text("部品は40個までです。今あるものは、そのまま残せます。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
     val pending = blocks.firstOrNull { it.id == blockToDelete }
@@ -314,43 +321,42 @@ fun AddActionsRow(
     onAddPhoto: () -> Unit,
     onAddFile: () -> Unit,
     onAddBlock: (BlockType) -> Unit,
+    canAddBlock: Boolean = true,
+    canAttach: Boolean = true,
 ) {
     var menuOpen by rememberSaveable { mutableStateOf(false) }
-    val pad = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+    val stacked = LocalDensity.current.fontScale >= LARGE_FONT_SCALE
     @Composable
-    fun labeled(icon: ActionIconKind, label: String) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ActionIcon(icon, LocalContentColor.current)
-            Spacer(Modifier.height(2.dp))
-            Text(label)
+    fun action(
+        modifier: Modifier,
+        icon: ActionIconKind,
+        label: String,
+        enabled: Boolean,
+        onClick: () -> Unit,
+    ) {
+        TextButton(
+            onClick = onClick,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+            modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = "${label}を追加" },
+        ) {
+            if (stacked) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ActionIcon(icon, LocalContentColor.current)
+                    Text(label, textAlign = TextAlign.Center)
+                }
+            } else {
+                ActionIcon(icon, LocalContentColor.current)
+                Spacer(Modifier.width(4.dp))
+                Text(label)
+            }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        UroboeButton(
-            onClick = onAddPhoto,
-            contentPadding = pad,
-            modifier = Modifier.weight(1f).semantics { contentDescription = "写真を追加" },
-        ) {
-            labeled(ActionIconKind.Photo, "写真")
-        }
-        UroboeButton(
-            onClick = onAddFile,
-            contentPadding = pad,
-            modifier = Modifier.weight(1f).semantics { contentDescription = "ファイルを追加" },
-        ) {
-            labeled(ActionIconKind.File, "ファイル")
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        action(Modifier.weight(1f), ActionIconKind.Photo, "写真", canAttach, onAddPhoto)
+        action(Modifier.weight(if (stacked) 1.55f else 1.2f), ActionIconKind.File, "ファイル", canAttach, onAddFile)
         Box(Modifier.weight(1f)) {
-            UroboeButton(
-                onClick = { menuOpen = true },
-                contentPadding = pad,
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "部品を追加" },
-            ) {
-                labeled(ActionIconKind.Plus, "部品")
-            }
+            action(Modifier.fillMaxWidth(), ActionIconKind.Plus, "部品", canAddBlock) { menuOpen = true }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 for (type in BlockType.entries) {
                     DropdownMenuItem(
@@ -614,11 +620,16 @@ private fun MeasureBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) 
 
 @Composable
 private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    var pendingItem by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun remove(index: Int) = onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
     Column {
         block.items.forEachIndexed { index, item ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = item.checked,
+                    modifier = Modifier.semantics {
+                        contentDescription = item.text.ifBlank { "${index + 1}番目の項目" }
+                    },
                     onCheckedChange = { checked ->
                         onChange(block.copy(items = block.items.mapIndexed { i, it ->
                             if (i == index) it.copy(checked = checked) else it
@@ -637,14 +648,16 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = {
-                    onChange(block.copy(items = block.items.filterIndexed { i, _ -> i != index }))
+                    if (item.checked || item.text.isNotBlank()) pendingItem = index else remove(index)
                 }) {
-                    Icon(Icons.Default.Close, "この項目を削除")
+                    Icon(Icons.Default.Close, "${index + 1}番目の項目を削除")
                 }
             }
         }
-        TextButton(onClick = {
-            if (block.items.size < 200) onChange(block.copy(items = block.items + CheckItem("")))
+        if (block.items.size >= 200) {
+            Text("項目は200個までです", style = MaterialTheme.typography.bodySmall)
+        } else TextButton(onClick = {
+            onChange(block.copy(items = block.items + CheckItem("")))
         }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ActionIcon(ActionIconKind.Plus, LocalContentColor.current)
@@ -652,6 +665,13 @@ private fun CheckBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 Text("項目を追加", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
         }
+    }
+    pendingItem?.takeIf { it in block.items.indices }?.let { index ->
+        ConfirmBlockRemoval(
+            title = "${index + 1}番目の項目を削除しますか？",
+            onDismiss = { pendingItem = null },
+            onConfirm = { remove(index); pendingItem = null },
+        )
     }
 }
 
@@ -918,7 +938,16 @@ private fun CalendarBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
+    var pendingRow by rememberSaveable { mutableStateOf<Int?>(null) }
     val rows = block.cells
+    fun remove(index: Int) = onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != index }))
+    pendingRow?.takeIf { it in rows.indices && rows.size > 1 }?.let { index ->
+        ConfirmBlockRemoval(
+            title = "${index + 1}行目を削除しますか？",
+            onDismiss = { pendingRow = null },
+            onConfirm = { remove(index); pendingRow = null },
+        )
+    }
     val cols = rows.maxOfOrNull { it.size } ?: 0
     Column {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -956,7 +985,7 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                         // v0.14.0：行ごとの削除（末尾までスクロールしなくても消せる）
                         if (rows.size > 1) {
                             IconButton(onClick = {
-                                onChange(block.copy(cells = rows.filterIndexed { ri, _ -> ri != r }))
+                                if (row.any { it.isNotBlank() }) pendingRow = r else remove(r)
                             }) {
                                 Icon(Icons.Default.Close, "${r + 1}行目を削除")
                             }
@@ -975,11 +1004,6 @@ private fun CellsBlockEditor(block: MemoBlock, onChange: (MemoBlock) -> Unit) {
                 TextButton(onClick = {
                     onChange(block.copy(cells = rows.map { it + "" }))
                 }) { Text("＋ 列", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
-            }
-            if (rows.size > 1) {
-                TextButton(onClick = {
-                    onChange(block.copy(cells = rows.dropLast(1)))
-                }) { Text("− 行", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge) }
             }
         }
     }

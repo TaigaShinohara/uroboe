@@ -2,12 +2,10 @@ package app.uroboe
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -112,12 +110,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -134,7 +133,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.material3.Switch
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -149,8 +153,8 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -174,36 +178,54 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT,
             ),
         )
-        val store = MemoStoreHolder.get(applicationContext)
-        storeRef = store
-        Reminder.schedule(applicationContext) // オンのときだけ張り直す（オフなら何もしない）
         setContent {
             UroboeTheme {
-                // 初回フレームが遅い時だけ表示する。
-                var firstFrameDrawn by remember { mutableStateOf(false) }
-                var showStartupLoading by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    val showJob = launch {
-                        delay(120)
-                        showStartupLoading = true
-                    }
-                    withFrameNanos { }
-                    firstFrameDrawn = true
-                    showJob.cancel()
-                }
-                Box(Modifier.fillMaxSize()) {
+                LoadMemos(
+                    cached = MemoStoreHolder.current(),
+                    load = { MemoStoreHolder.get(applicationContext) },
+                ) { store ->
+                    SideEffect { storeRef = store }
+                    LaunchedEffect(store) { Reminder.schedule(applicationContext) }
                     UroboeApp(store)
-                    if (!firstFrameDrawn && showStartupLoading) {
-                        Box(
-                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LoadingIndicator()
-                        }
-                    }
                 }
             }
         }
+    }
+}
+
+/** 初回のファイル検査と読み込みだけを画面描画から分離する。回転時は同じストアを即座に使う。 */
+@Composable
+internal fun LoadMemos(cached: MemoStore?, load: () -> MemoStore, content: @Composable (MemoStore) -> Unit) {
+    var store by remember { mutableStateOf(cached) }
+    var failed by remember { mutableStateOf(false) }
+    var showIndicator by remember { mutableStateOf(false) }
+    val loaded = store
+    if (loaded != null) {
+        content(loaded)
+        return
+    }
+    LaunchedEffect(failed) {
+        if (failed) return@LaunchedEffect
+        val indicator = launch { delay(120); showIndicator = true }
+        try {
+            store = withContext(Dispatchers.IO) { load() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            indicator.cancel()
+            showIndicator = false
+        }
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding(),
+        contentAlignment = Alignment.Center) {
+        if (failed) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
+                Text("メモを読み込めませんでした")
+                TextButton(onClick = { failed = false }) { Text("もう一度読み込む") }
+            }
+        } else if (showIndicator) LoadingIndicator()
     }
 }
 
@@ -219,15 +241,27 @@ fun UroboeApp(store: MemoStore) {
     // v0.19.0：夕方のお知らせ。オンにする瞬間にだけ通知の許可を尋ねる（拒否されたらオンにしない）
     var reminderOn by remember { mutableStateOf(Reminder.isEnabled(context)) }
     var askNotificationSettings by rememberSaveable { mutableStateOf(false) }
-    val reminderPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            Reminder.setEnabled(context, true); reminderOn = true
-            store.postNotice("夕方のお知らせをオンにしました。新しく浮かんだ日だけ、1日1回までです")
-        } else {
+    var enableAfterSettings by rememberSaveable { mutableStateOf(false) }
+    var canNotify by remember { mutableStateOf(Reminder.canDeliver(context)) }
+    var reminderOffered by remember { mutableStateOf(prefs.getBoolean("reminder_offered", false)) }
+    fun enableReminder() {
+        canNotify = Reminder.canDeliver(context)
+        if (!canNotify) {
             askNotificationSettings = true
+            return
         }
+        Reminder.setEnabled(context, true)
+        reminderOn = true
+        store.postNotice("新しく浮かんだ日の夕方にお知らせします")
+    }
+    val reminderPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // 拒否やキャンセルはここで完了。再びオンを選んだ時だけ設定への道を示す。
+        prefs.edit().putBoolean("reminder_permission_declined", !granted).apply()
+        if (granted) enableReminder() else store.postNotice("夕方のお知らせはオフです")
     }
     val toggleReminder = {
+        reminderOffered = true
+        prefs.edit().putBoolean("reminder_offered", true).apply()
         val needsPermission = Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         when (Reminder.toggleStep(reminderOn, needsPermission)) {
@@ -235,12 +269,10 @@ fun UroboeApp(store: MemoStore) {
                 Reminder.setEnabled(context, false); reminderOn = false
                 store.postNotice("夕方のお知らせをオフにしました")
             }
-            Reminder.ToggleStep.TurnOn -> {
-                Reminder.setEnabled(context, true); reminderOn = true
-                store.postNotice("夕方のお知らせをオンにしました。新しく浮かんだ日だけ、1日1回までです")
-            }
+            Reminder.ToggleStep.TurnOn -> enableReminder()
             Reminder.ToggleStep.NeedPermission -> {
-                val launched = Build.VERSION.SDK_INT >= 33 && runCatching {
+                val declined = prefs.getBoolean("reminder_permission_declined", false)
+                val launched = !declined && Build.VERSION.SDK_INT >= 33 && runCatching {
                     reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }.isSuccess
                 if (!launched) askNotificationSettings = true
@@ -259,43 +291,44 @@ fun UroboeApp(store: MemoStore) {
     var confirmDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     var confirmWipe by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
-    var showOnboarding by rememberSaveable { mutableStateOf(!prefs.getBoolean("onboarded", false)) }
+    var showGuide by rememberSaveable { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     var fileProgress by remember { mutableStateOf<String?>(null) }
     var fileMessage by rememberSaveable { mutableStateOf<String?>(null) }
-    var fileJob by remember { mutableStateOf<Job?>(null) }
+    var stopping by remember { mutableStateOf(false) }
     val fileCancelled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    DisposableEffect(Unit) { onDispose { fileCancelled.set(true) } }
     val resolver = context.applicationContext.contentResolver
 
     fun cancelFileOperation() {
         fileCancelled.set(true)
-        fileJob?.cancel()
-        fileJob = null
-        fileProgress = null
+        stopping = true
     }
 
     fun <T> fileOperation(
         label: String,
         error: String,
         operation: () -> T,
+        cancelledMessage: String? = null,
         onFinally: () -> Unit = {},
         onResult: (T) -> Unit = {},
     ) {
         if (fileProgress != null) return
         fileCancelled.set(false)
         fileProgress = label
-        fileJob = scope.launch {
+        scope.launch {
             try {
                 onResult(withContext(Dispatchers.IO) { operation() })
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                ensureActive()
+                fileMessage = cancelledMessage
             } catch (_: Exception) {
                 fileMessage = error
             } finally {
                 onFinally()
                 fileProgress = null
-                fileJob = null
+                stopping = false
             }
         }
     }
@@ -319,7 +352,9 @@ fun UroboeApp(store: MemoStore) {
             },
         ) { result ->
             if (draft && writeOpen) writeMemoId = result.memoId
-            if (result.importedCount < uris.size) {
+            if (fileCancelled.get() && result.importedCount < uris.size) {
+                if (result.importedCount > 0) fileMessage = "取り込みを中止しました。取り込み済みの${result.importedCount}件は残っています。"
+            } else if (result.importedCount < uris.size) {
                 fileMessage = if (result.importedCount == 0) {
                     "ファイルを添付できませんでした。ファイルへのアクセスと上限（10件・1件25MB）を確認してください。"
                 } else {
@@ -354,8 +389,8 @@ fun UroboeApp(store: MemoStore) {
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) fileOperation("データを書き出し中", "書き出しに失敗しました。空き容量と添付ファイルを確認してください。", {
-            checkNotNull(resolver.openOutputStream(uri, "wt")).use { store.writeBackup(it) }
-        }) { store.postNotice("添付を含むデータを書き出しました") }
+            checkNotNull(resolver.openOutputStream(uri, "wt")).use { store.writeBackup(it) { fileCancelled.get() } }
+        }, cancelledMessage = "書き出しを中止しました。途中のファイルは復元に使わず、もう一度書き出してください。") { store.postNotice("添付を含むデータを書き出しました") }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) fileOperation("データを復元中", "このファイルから復元できませんでした。うろぼえのバックアップと添付を確認してください。", {
@@ -373,15 +408,36 @@ fun UroboeApp(store: MemoStore) {
     }
 
     // バナー自動消去（別画面にいる間はタイマーを進めず、一覧に戻ってからカウント）
-    val onHome = !showOnboarding && !writeOpen && detailMemo == null
+    val onHome = !showGuide && !writeOpen && detailMemo == null
+    // 編集画面の背面は遷移用。入力のたびに一覧・検索を作り直さない。
+    val frozenHome = remember(onHome) { data }
+    val homeData = if (onHome) data else frozenHome
+    var revealId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val editingUndo = notice?.takeIf {
+        it.restoresAttachments && it.snapshot?.id == (if (writeOpen) writeMemoId else detailId)
+    }
+    fun undoNotice(current: UndoNotice) {
+        if (store.notice.value?.id != current.id) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (!store.undoLatestNotice(current.id)) {
+            fileMessage = "元に戻せませんでした。空き容量と添付の件数を確認してください。"
+        }
+        now = store.effectiveNow()
+    }
     val accessibility = LocalAccessibilityManager.current
-    LaunchedEffect(notice?.id, onHome, isStarted, accessibility) {
+    var homeMenuVisible by remember { mutableStateOf(false) }
+    var memoMenuVisible by remember { mutableStateOf(false) }
+    val obscured = homeMenuVisible || memoMenuVisible || askNotificationSettings ||
+        fileMessage != null || fileProgress != null || showAbout || confirmDeleteId != null || confirmWipe
+    LaunchedEffect(notice, onHome, isStarted, accessibility, obscured, lastSaveFailed) {
         val current = notice
-        if (current != null && onHome && isStarted) {
+        if (current != null && (onHome || editingUndo != null) && isStarted &&
+            !obscured && !(lastSaveFailed && current.snapshot != null)
+        ) {
             val undoable = current.snapshot != null
             val baseTimeout = when {
                 // 確認で止めない代わりに、「やった」は長めに戻せるようにする
-                current.restoresCompletedMemo -> 10_000L
+                current.restoresCompletedMemo || current.restoresAttachments -> 10_000L
                 current.somedayOfferId != null -> 8_000L
                 undoable -> 4500L
                 else -> 2800L
@@ -404,6 +460,11 @@ fun UroboeApp(store: MemoStore) {
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     now = store.effectiveNow()
+                    canNotify = Reminder.canDeliver(context)
+                    if (enableAfterSettings) {
+                        enableAfterSettings = false
+                        if (canNotify && !reminderOn) enableReminder()
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isStarted = false
@@ -425,33 +486,23 @@ fun UroboeApp(store: MemoStore) {
 
     // v0.7.3：今日の再会（暦の節目）。「今日だけ閉じた」メモは出さない
     val dismissedKeys by store.dismissedKeys.collectAsState()
-    val reunion = remember(data.memos, now, dismissedKeys) {
-        MemoLogic.reunionOfToday(data.memos, now, dismissed = dismissedKeys)
+    val reunion = remember(homeData.memos, now, dismissedKeys) {
+        MemoLogic.reunionOfToday(homeData.memos, now, dismissed = dismissedKeys)
     }
     // v0.20.0：普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く（答えるのは1日1回まで）
     val somedayPromptDay by store.somedayPromptDay.collectAsState()
-    val somedayPrompt = remember(data.memos, now, somedayPromptDay) {
+    val somedayPrompt = remember(homeData.memos, now, somedayPromptDay) {
         val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
-        MemoLogic.somedayPromptCandidate(data.memos, now, answeredToday = somedayPromptDay == today)
+        MemoLogic.somedayPromptCandidate(homeData.memos, now, answeredToday = somedayPromptDay == today)
     }.takeIf { reunion == null } // 問いかけのカードは一度に1枚まで
     // v0.23.0：はじめて「いつかやる」に預けたとき、夕方のお知らせを1度だけ案内する
-    var reminderOffered by remember { mutableStateOf(prefs.getBoolean("reminder_offered", false)) }
     val offerReminder = !reminderOn && !reminderOffered && reunion == null && somedayPrompt == null &&
-        data.memos.any { it.isSomeday }
+        homeData.memos.any { it.isSomeday }
     fun answerReminderOffer(accept: Boolean) {
         reminderOffered = true
         prefs.edit().putBoolean("reminder_offered", true).apply()
         if (accept) toggleReminder()
     }
-    val longPressUsed = prefs.getBoolean("long_press_used", false)
-    val hintUntil = prefs.getLong("long_press_hint_until", 0L).let { stored ->
-        if (stored != 0L) stored else {
-            val until = System.currentTimeMillis() + 7L * 24 * 60 * 60 * 1000
-            prefs.edit().putLong("long_press_hint_until", until).apply()
-            until
-        }
-    }
-    var showLongPressHint by remember { mutableStateOf(!longPressUsed && System.currentTimeMillis() < hintUntil) }
 
     // v0.6.0：画面遷移は M3 モーション（フェード＋わずかな横スライド）でつなぐ
     // v0.7.1（U-4）：「動きを減らす」設定時は即時表示に切り替える
@@ -459,20 +510,37 @@ fun UroboeApp(store: MemoStore) {
     // v0.19.0：検索（開いている間だけ有効。閉じると元の並びに戻る）
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(data.memos.isEmpty()) {
-        if (data.memos.isEmpty()) {
+    LaunchedEffect(homeData.memos.isEmpty()) {
+        if (homeData.memos.isEmpty()) {
             searchQuery = ""
             searchOpen = false
         }
     }
-    val searching = searchOpen && searchQuery.isNotBlank()
+    LaunchedEffect(searchOpen, writeOpen, detailId) {
+        if (searchOpen || writeOpen || detailId != null) {
+            store.notice.value?.takeIf { it.somedayOfferId != null }?.let { store.dismissNotice(it.id) }
+        }
+    }
     val screenKey = when {
-        showOnboarding -> 0
+        showGuide -> 0
         writeOpen -> 1
         detailMemo != null -> 2
         else -> 3
     }
-    val gridState = rememberLazyGridState()
+    val focus = LocalFocusManager.current
+    fun retrySave() {
+        scope.launch {
+            if (!withContext(Dispatchers.IO) { store.retrySave() }) {
+                fileMessage = "まだ保存できません。空き容量を確認するか、一覧のメニューからデータを書き出してください。"
+            }
+        }
+    }
+    val homeGrid = rememberLazyGridState()
+    val searchGrid = rememberLazyGridState()
+    val gridState = if (searchOpen) searchGrid else homeGrid
+    LaunchedEffect(searchQuery, searchOpen) {
+        if (searchOpen) searchGrid.scrollToItem(0)
+    }
     val showFabLabel by remember(gridState) { derivedStateOf { !gridState.canScrollBackward } }
     BackHandler(enabled = screenKey == 3 && searchOpen) {
         searchOpen = false
@@ -510,6 +578,7 @@ fun UroboeApp(store: MemoStore) {
                                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                             imeAction = androidx.compose.ui.text.input.ImeAction.Search,
                                         ),
+                                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                                         modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                                         placeholder = { Text("メモをさがす") },
                                     )
@@ -520,7 +589,7 @@ fun UroboeApp(store: MemoStore) {
                         },
                         actions = {
                             // 検索は、メモがあるときだけ。メニューは空のときも右上に置く（下までスクロールさせない）
-                            if (searchOpen || data.memos.isNotEmpty()) {
+                            if (searchOpen || homeData.memos.isNotEmpty()) {
                                 IconButton(onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (searchOpen) { searchQuery = "" }
@@ -530,10 +599,13 @@ fun UroboeApp(store: MemoStore) {
                                 }
                             }
                             HomeMenuButton(
+                                onMenuVisibilityChange = { homeMenuVisible = it },
                                 coverEnabled = coverEnabled,
-                                reminderEnabled = reminderOn,
+                                reminderEnabled = reminderOn && canNotify,
                                 onToggleCover = { store.setCoverEnabled(!coverEnabled) },
-                                onToggleReminder = { toggleReminder() },
+                                onToggleReminder = {
+                                    if (reminderOn && !canNotify) askNotificationSettings = true else toggleReminder()
+                                },
                                 onAbout = { showAbout = true },
                                 onExport = {
                                     runCatching { exportLauncher.launch("uroboe-backup.zip") }
@@ -551,7 +623,7 @@ fun UroboeApp(store: MemoStore) {
                     )
                 },
                 floatingActionButton = {
-                    ExtendedFloatingActionButton(
+                    if (homeData.memos.isNotEmpty()) ExtendedFloatingActionButton(
                         expanded = reduceMotion || showFabLabel,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -559,19 +631,23 @@ fun UroboeApp(store: MemoStore) {
                         },
                         icon = { Icon(Icons.Default.Add, null) },
                         text = { Text("メモを書く") },
-                        modifier = Modifier.semantics { contentDescription = "新しいメモを書く" },
+                        modifier = Modifier.imePadding().semantics { contentDescription = "新しいメモを書く" },
                     )
                 },
             ) { padding ->
                 Box(Modifier.padding(padding).fillMaxSize()) {
                     SingleScreen(
                         gridState = gridState,
-                        data = data,
+                        data = homeData,
                         now = now,
                         saveFailed = lastSaveFailed,
-                        // 検索中は再会カードと長押しのヒントを出さない（結果だけを見せる）
-                        reunion = if (searching) null else reunion,
-                        searchQuery = if (searching) searchQuery else "",
+                        onRetrySave = ::retrySave,
+                        onMenuVisibilityChange = { memoMenuVisible = it },
+                        revealId = revealId,
+                        onRevealed = { revealId = null },
+                        reunion = if (searchOpen) null else reunion,
+                        searchOpen = searchOpen,
+                        searchQuery = searchQuery,
                         attachmentFile = { att -> store.attachmentFile(att) },
                         onReunionWillDo = { memo ->
                             store.setWillDo(memo.id)
@@ -579,10 +655,10 @@ fun UroboeApp(store: MemoStore) {
                             now = store.effectiveNow()
                             store.postNotice(MemoLogic.WILL_DO_RESULT, "元に戻す", memo)
                         },
-                        reminderOffer = offerReminder && !searching,
+                        reminderOffer = offerReminder && !searchOpen && notice == null && !lastSaveFailed,
                         onReminderOfferAnswer = { answerReminderOffer(it) },
                         hasLetGo = hasLetGo,
-                        somedayPrompt = somedayPrompt,
+                        somedayPrompt = somedayPrompt.takeIf { notice?.somedayOfferId == null && !lastSaveFailed },
                         onSomedayPromptAnswer = { memo, accept ->
                             store.answerSomedayPrompt(memo.id, accept)
                             now = store.effectiveNow()
@@ -593,12 +669,8 @@ fun UroboeApp(store: MemoStore) {
                         onReunionDismiss = { memo ->
                             store.dismissReunion(MemoLogic.reunionDismissKey(memo, now))
                         },
-                        onOpenDetail = { detailId = it },
-                        showLongPressHint = showLongPressHint && !searching,
-                        onLongPressUsed = {
-                            prefs.edit().putBoolean("long_press_used", true).apply()
-                            showLongPressHint = false
-                        },
+                        onOpenDetail = { focus.clearFocus(); detailId = it },
+                        onWrite = { writeOpen = true },
                         onDefer = { memo ->
                             val at = store.effectiveNow()
                             val label = MemoLogic.deferResultLabel(memo, at)
@@ -637,7 +709,7 @@ fun UroboeApp(store: MemoStore) {
                     // v0.6.0：通知は M3 スナックバーの見た目（暗色面＋明色文字）にし、下からスライドインさせる。
                     // 退場アニメーションのために最後の通知を保持しておく（中身が先に消えると空の箱が下がってしまうため）
                     var lastNotice by remember { mutableStateOf<UndoNotice?>(null) }
-                    LaunchedEffect(notice) { if (notice != null) lastNotice = notice }
+                    SideEffect { if (notice != null) lastNotice = notice }
                     AnimatedVisibility(
                         visible = notice != null,
                         // v0.11.0：スナックバーは割り込まれる動きなのでバネ（snappy）。フェードは fast
@@ -647,19 +719,18 @@ fun UroboeApp(store: MemoStore) {
                             else slideOutVertically(MotionTokens.snappy()) { it } + fadeOut(MotionTokens.fastFade()),
                         modifier = Modifier.align(Alignment.BottomCenter),
                     ) {
-                        lastNotice?.let { current ->
+                        (notice ?: lastNotice)?.let { current ->
                             Snackbar(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 88.dp)
+                                modifier = Modifier.imePadding().padding(start = 16.dp, end = 16.dp,
+                                    bottom = if (homeData.memos.isEmpty()) 16.dp else 88.dp)
                                     .semantics { liveRegion = LiveRegionMode.Polite },
+                                actionOnNewLine = LocalDensity.current.fontScale >= LARGE_FONT_SCALE ||
+                                    LocalConfiguration.current.screenWidthDp < 360,
                                 action = if (current.undoLabel != null && current.snapshot != null) {
                                     {
                                         TextButton(
                                             onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (!store.undoLatestNotice(current.id) && store.lastSaveFailed.value) {
-                                                    fileMessage = "取り消しを保存できませんでした"
-                                                }
-                                                now = store.effectiveNow()
+                                                undoNotice(current)
                                             },
                                             // v0.7.1（U-13）：消える前に押しやすいよう高さ48dpを確保する
                                             modifier = Modifier.heightIn(min = 48.dp),
@@ -676,7 +747,8 @@ fun UroboeApp(store: MemoStore) {
                                         TextButton(
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                val memo = store.data.value.memos.firstOrNull { it.id == current.somedayOfferId }
+                                                if (store.notice.value?.id != current.id) return@TextButton
+                                                val memo = store.data.value.memos.firstOrNull { it.id == current.somedayOfferId && it.lowPriority }
                                                 if (memo != null) {
                                                     store.setLowPriority(memo.id, false)
                                                     now = store.effectiveNow()
@@ -714,7 +786,7 @@ fun UroboeApp(store: MemoStore) {
             targetState = screenKey,
             transitionSpec = {
                 // ホームは下に残し、作成は FAB 側、詳細は奥行き方向に開く。
-                val fab = TransformOrigin(0.9f, 0.94f)
+                val fab = if (homeData.memos.isEmpty()) TransformOrigin.Center else TransformOrigin(0.9f, 0.94f)
                 val enter = when {
                     reduceMotion || targetState == 3 -> EnterTransition.None
                     targetState == 1 && initialState == 3 ->
@@ -737,33 +809,29 @@ fun UroboeApp(store: MemoStore) {
             label = "screenTransition",
         ) { key ->
             when (key) {
-                0 -> OnboardingScreen(
-                    mode = if (prefs.getBoolean("onboarded", false)) OnboardingMode.Replay else OnboardingMode.FirstLaunch,
-                    onWrite = {
-                        prefs.edit().putBoolean("onboarded", true).apply()
-                        showOnboarding = false
-                        writeOpen = true
-                    },
-                    onDismiss = {
-                        prefs.edit().putBoolean("onboarded", true).apply()
-                        showOnboarding = false
-                    },
-                )
-                // v0.5.1：保存ボタンは廃止し、書く画面も自動保存にした（詳細画面と同方式）
+                0 -> GuideScreen(onDismiss = { showGuide = false })
                 1 -> WriteScreen(
                     createdId = writeMemoId,
                     onCreatedIdChange = { writeMemoId = it },
                     backHandlerEnabled = screenKey == 1,
+                    onRetrySave = if (lastSaveFailed) ::retrySave else null,
                     createdMemo = writeMemoId?.let { id -> data.memos.firstOrNull { it.id == id } },
                     onDismiss = {
+                        focus.clearFocus(force = true)
                         writeMemoId?.let { store.discardEmptyDraft(it) }
                         store.flushPendingSave()
-                        writeMemoId?.let { store.postSomedayOffer(it) }
+                        val created = writeMemoId?.let { id -> store.data.value.memos.find { it.id == id } }
+                        if (created != null) {
+                            searchQuery = ""
+                            searchOpen = false
+                            revealId = created.id
+                            store.postSomedayOffer(created.id)
+                        }
                         writeOpen = false
                         writeMemoId = null
                         now = store.effectiveNow()
                     },
-                    onCreate = { body -> store.addMemo(body).id },
+                    onCreate = { body -> store.addMemo(body, typing = true).id },
                     onCreateWithBlock = { type ->
                         store.addMemo("", blocks = listOf(MemoLogic.newBlock(type, store.newBlockId()))).id
                     },
@@ -771,7 +839,9 @@ fun UroboeApp(store: MemoStore) {
                     onDiscardNew = { id -> store.discardEmptyDraft(id, clearBody = true) },
                     attachmentFile = { att -> store.attachmentFile(att) },
                     onImportAttachments = { id, body, uris -> addAttachments(id, uris, body, draft = true) },
-                    onRemoveAttachment = { id, att -> store.removeAttachment(id, att.id) },
+                    onRemoveAttachment = { id, att ->
+                        if (!store.removeAttachment(id, att.id)) fileMessage = "添付を外せませんでした。元のファイルは残っています。"
+                    },
                     onOpenAttachment = ::openMemoAttachment,
                     onBlocksChange = { id, blocks -> store.updateBlocks(id, blocks) },
                     onNewBlockId = { store.newBlockId() },
@@ -783,6 +853,7 @@ fun UroboeApp(store: MemoStore) {
                     EditScreen(
                         memo = detailMemo,
                         backHandlerEnabled = screenKey == 2,
+                        onRetrySave = if (lastSaveFailed) ::retrySave else null,
                         now = now,
                         onBack = {
                             store.flushPendingSave()
@@ -792,7 +863,9 @@ fun UroboeApp(store: MemoStore) {
                         onEdit = { body, q, a -> store.editBody(detailMemo.id, body, q, a) },
                         attachmentFile = { att -> store.attachmentFile(att) },
                         onImportAttachments = { uris -> addAttachments(detailMemo.id, uris) },
-                        onRemoveAttachment = { att -> store.removeAttachment(detailMemo.id, att.id) },
+                        onRemoveAttachment = { att ->
+                        if (!store.removeAttachment(detailMemo.id, att.id)) fileMessage = "添付を外せませんでした。元のファイルは残っています。"
+                    },
                         onOpenAttachment = ::openMemoAttachment,
                         onBlocksChange = { blocks -> store.updateBlocks(detailMemo.id, blocks) },
                         onNewBlockId = { store.newBlockId() },
@@ -844,13 +917,31 @@ fun UroboeApp(store: MemoStore) {
                 else -> Box(Modifier.fillMaxSize())
             }
         }
+        editingUndo?.let { current ->
+            Snackbar(
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
+                    .padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                action = {
+                    TextButton(onClick = { undoNotice(current) }) {
+                        Text("元に戻す", color = MaterialTheme.colorScheme.inversePrimary)
+                    }
+                },
+            ) { Text(current.text) }
+        }
     }
 
     confirmDeleteId?.let { id ->
         AlertDialog(
             onDismissRequest = { confirmDeleteId = null },
             title = { Text("このメモを削除しますか？") },
-            text = { Text("一覧から完全に消えます。元に戻せません。") },
+            text = {
+                Column {
+                    data.memos.firstOrNull { it.id == id }?.let {
+                        Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("一覧から完全に消えます。元に戻せません。")
+                }
+            },
             confirmButton = {
                 TextButton(
                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -898,10 +989,10 @@ fun UroboeApp(store: MemoStore) {
     fileProgress?.let { label ->
         AlertDialog(
             onDismissRequest = { cancelFileOperation() },
-            title = { Text(label) },
+            title = { Text(if (stopping) "中止しています" else label) },
             text = { CircularProgressIndicator() },
             confirmButton = {
-                TextButton(onClick = { cancelFileOperation() }) { Text("中止") }
+                TextButton(enabled = !stopping, onClick = { cancelFileOperation() }) { Text("中止") }
             },
         )
     }
@@ -918,19 +1009,19 @@ fun UroboeApp(store: MemoStore) {
             onDismissRequest = { showAbout = false },
             title = { Text("うろぼえ について") },
             text = {
-                Text(
-                    "「いつかやろう」を「そろそろやろう」に変えるメモ帳。\nバージョン 0.23.0\n\n" +
-                        "書いたメモは、ふつうのメモ帳のように新しい順に並びます。「いつかやる」に入れたメモだけが、忘れかけた頃に上へ浮かびます。勝手には消えません。\n\n" +
-                        "写真やファイルも付けられます。チェックやカレンダーなどの部品も置けます。写真や動画があると、それが表紙になります。無いメモには、色と模様の表紙が付きます。表紙はメモを開いて「別のデザインにする」で変えられて、右上の「メニュー」から全体をオフにもできます。\n\n" +
-                        "カードをタップすると中身が開きます。長押しでも、いつかやる・やった、を選べます。データはこの端末の中だけにあります。通信はしません。\n\n" +
-                        "別のスマホへ移すときは、右上の「メニュー」→「データを書き出す」で控えを保存し、新しい端末の「データを復元する」で戻してください。アプリを消すと、メモも消えます。"
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("バージョン 0.23.0")
+                    Spacer(Modifier.height(12.dp))
+                    Text("メモはこの端末だけに保存されます。アプリを削除すると、メモも消えます。")
+                    Spacer(Modifier.height(12.dp))
+                    Text("機種変更の前に「データを書き出す」で控えを作り、新しい端末で「データを復元する」を選んでください。")
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showAbout = false }) { Text("閉じる") }
             },
             dismissButton = {
-                TextButton(onClick = { showAbout = false; showOnboarding = true }) { Text("使い方を見る") }
+                TextButton(onClick = { showAbout = false; showGuide = true }) { Text("使い方を見る") }
             },
         )
     }
@@ -938,21 +1029,26 @@ fun UroboeApp(store: MemoStore) {
     if (askNotificationSettings) {
         AlertDialog(
             onDismissRequest = { askNotificationSettings = false },
-            title = { Text("通知をオンにできませんでした") },
+            title = { Text("通知の許可が必要です") },
             text = {
-                Text("夕方のお知らせは、新しく浮かんだ日だけ、1日1回だけ届きます。使うには、端末の設定でこのアプリの通知を許可してください。")
+                Text("端末の設定で通知を許可すると、新しくメモが浮かんだ日の夕方にお知らせします。")
             },
             confirmButton = {
                 TextButton(onClick = {
                     askNotificationSettings = false
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    intent.setData(Uri.fromParts("package", context.packageName, null))
-                    runCatching { context.startActivity(intent) }
-                        .onFailure { store.postNotice("設定画面を開けませんでした") }
+                    enableAfterSettings = true
+                    runCatching { context.startActivity(Reminder.settingsIntent(context)) }
+                        .onFailure {
+                            enableAfterSettings = false
+                            store.postNotice("設定画面を開けませんでした")
+                        }
                 }) { Text("設定を開く") }
             },
             dismissButton = {
-                TextButton(onClick = { askNotificationSettings = false }) { Text("今はしない") }
+                TextButton(onClick = {
+                    askNotificationSettings = false
+                    if (reminderOn) toggleReminder()
+                }) { Text(if (reminderOn) "お知らせをオフにする" else "今はしない") }
             },
         )
     }
@@ -968,7 +1064,7 @@ private fun SectionTitle(
 ) {
     // v0.5：見出し下のヒント文は整理で削除した
     Row(
-        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp).semantics { heading() },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1002,6 +1098,7 @@ private fun MemoCardShell(
     ) {
         Column(
             Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .combinedClickable(
                     interactionSource = interactions,
                     indication = ripple(),
@@ -1371,8 +1468,13 @@ fun HomeMenuButton(
     onExport: () -> Unit,
     onRestore: () -> Unit,
     onWipe: () -> Unit,
+    onMenuVisibilityChange: (Boolean) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    if (menuOpen) DisposableEffect(Unit) {
+        onMenuVisibilityChange(true)
+        onDispose { onMenuVisibilityChange(false) }
+    }
     Box {
         IconButton(onClick = { menuOpen = true }) {
             Icon(Icons.Default.MoreVert, "メニュー")
@@ -1381,14 +1483,8 @@ fun HomeMenuButton(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
         ) {
-            DropdownMenuItem(
-                text = { Text(if (coverEnabled) "表紙：オン（タップでオフ）" else "表紙：オフ（タップでオン）") },
-                onClick = { menuOpen = false; onToggleCover() },
-            )
-            DropdownMenuItem(
-                text = { Text(if (reminderEnabled) "夕方のお知らせ：オン（タップでオフ）" else "夕方のお知らせ：オフ（タップでオン）") },
-                onClick = { menuOpen = false; onToggleReminder() },
-            )
+            SettingItem("表紙", coverEnabled) { menuOpen = false; onToggleCover() }
+            SettingItem("夕方のお知らせ", reminderEnabled) { menuOpen = false; onToggleReminder() }
             DropdownMenuItem(
                 text = { Text("このアプリについて") },
                 onClick = { menuOpen = false; onAbout() },
@@ -1409,7 +1505,76 @@ fun HomeMenuButton(
     }
 }
 
-// 区分が変わっても同じ ID と配置アニメーションを使って移動を追えるようにする。
+@Composable
+private fun SettingItem(label: String, checked: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        trailingIcon = { Switch(checked, onCheckedChange = null) },
+        modifier = Modifier.semantics {
+            role = Role.Switch
+            toggleableState = ToggleableState(checked)
+        },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SaveWarning(onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer)
+            .padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("保存できません。空き容量を確認してください。", Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = onRetry) { Text("再保存", color = MaterialTheme.colorScheme.onErrorContainer) }
+    }
+}
+
+@Composable
+private fun SearchResults(
+    memos: List<Memo>,
+    query: String,
+    gridState: LazyGridState,
+    onOpen: (Memo) -> Unit,
+    onMenu: (Memo) -> Unit,
+) {
+    val filter = remember(query) { MemoLogic.SearchQuery(query) }
+    var results by remember(memos, query) { mutableStateOf<List<Memo>?>(null) }
+    LaunchedEffect(memos, filter) {
+        results = withContext(Dispatchers.Default) {
+            memos.filter { ensureActive(); filter.matches(it) }.sortedByDescending { it.updatedAt }
+        }
+    }
+    val matches = results
+    if (matches == null) {
+        var loading by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { delay(120); loading = true }
+        if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+        return
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(1),
+        state = gridState,
+        modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(bottom = 108.dp),
+    ) {
+        if (matches.isEmpty()) item {
+            Text("一致するメモがありません", Modifier.padding(vertical = 24.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        items(matches, key = { it.id }) { memo ->
+            MemoCardShell(onClick = { onOpen(memo) }, onLongClick = { onMenu(memo) }) {
+                Text(memo.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+                val excerpt = remember(memo, filter) { filter.excerpt(memo) }
+                if (excerpt != null) Text(excerpt, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 private fun Modifier.memoMotion(scope: LazyGridItemScope, reduced: Boolean): Modifier = with(scope) {
     if (reduced) this@memoMotion else this@memoMotion.animateItem(
         fadeInSpec = MotionTokens.fastFade(),
@@ -1445,20 +1610,19 @@ fun SingleScreen(
     onWillDo: (Memo) -> Unit,
     onClearWillDo: (Memo) -> Unit = {},
     onComplete: (Memo) -> Unit,
-    showLongPressHint: Boolean = false,
-    onLongPressUsed: () -> Unit = {},
+    onWrite: () -> Unit = {},
     // v0.10.1：自動カバーの全体オン/オフ（カードの表紙。切替は右上のメニュー）
     coverEnabled: Boolean = true,
-    // v0.19.0：検索語（空なら通常表示）
     searchQuery: String = "",
+    searchOpen: Boolean = searchQuery.isNotBlank(),
+    revealId: Long? = null,
+    onRevealed: () -> Unit = {},
+    onRetrySave: () -> Unit = {},
+    onMenuVisibilityChange: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val searching = searchQuery.isNotBlank()
-    val shownMemos = remember(data.memos, searchQuery) {
-        if (searching) data.memos.filter { MemoLogic.matchesQuery(it, searchQuery) } else data.memos
-    }
-    // 検索中は提案カードを出さない（結果だけを見せる）
-    val promptMemo = if (searching) null else somedayPrompt
+    val shownMemos = data.memos
+    val promptMemo = somedayPrompt
     // v0.20.0：「いつかやる」は忘却曲線順。忘れかけたもの・宣言中のものだけを上部へ浮かべ、残りは箱に並べる
     val somedaySorted = remember(shownMemos, now) { MemoLogic.sortActiveByForgettingCurve(shownMemos, now) }
     // v0.7.3：再会カードに出ているメモはグリッド側に二重表示しない（その日の顔はカード側が担う）
@@ -1476,15 +1640,14 @@ fun SingleScreen(
         if (promptMemo != null) normalMemos.filter { it.id != promptMemo.id } else normalMemos
     }
     // v0.19.0：箱が増えても一覧を押し流さないよう、最初は一定数だけ出す（件数は見出しに常時出る）
-    var somedayExpanded by remember { mutableStateOf(false) }
-    val boxVisible = if (somedayExpanded || searching || boxMemos.size <= SOMEDAY_COLLAPSED_COUNT + 2) boxMemos
+    var somedayExpanded by rememberSaveable { mutableStateOf(false) }
+    val boxVisible = if (somedayExpanded || boxMemos.size <= SOMEDAY_COLLAPSED_COUNT + 2) boxMemos
         else boxMemos.take(SOMEDAY_COLLAPSED_COUNT)
     // v0.6.2：スワイプは誤操作が多いという本人の声で廃止し、長押しメニューに置き換えた
     var menuMemo by remember { mutableStateOf<Memo?>(null) }
     val haptic = LocalHapticFeedback.current
     val openMenu: (Memo) -> Unit = { memo ->
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        onLongPressUsed()
         menuMemo = memo
     }
     // v0.7.0：カードのタップにも軽い触覚を返し、「触れた」感触をそろえる
@@ -1502,202 +1665,153 @@ fun SingleScreen(
         width < 600 -> 2
         else -> (width / 200).coerceIn(3, 5)
     }
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(columns),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(bottom = 96.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // ヘッダー（アプリ名）は v0.6.0 で M3 の TopAppBar 側へ移した
-        if (saveFailed) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.errorContainer)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        "保存に失敗しました。空き容量を確認し、右上の「メニュー」から「データを書き出す」で控えを取ってください。",
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
+    LaunchedEffect(revealId, searchOpen) {
+        val target = revealId ?: return@LaunchedEffect
+        if (searchOpen) return@LaunchedEffect
+        val index = gridNormalMemos.indexOfFirst { it.id == target }
+        if (index >= 0) {
+            val above = listOf(reunion != null, promptMemo != null, reminderOffer).count { it } +
+                if (surfacedMemos.isEmpty()) 0 else 1 + surfacedMemos.size
+            gridState.scrollToItem(if (index == 0) above else above + 1 + index)
         }
-
-        if (data.memos.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 84.dp, bottom = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (hasLetGo) {
-                        ActionIcon(ActionIconKind.CheckCircle, MaterialTheme.colorScheme.primary, Modifier.size(48.dp))
-                    } else {
-                        Icon(Icons.Default.Edit, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text(
-                        if (hasLetGo) "ぜんぶ手放しました" else "まだメモがありません",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (hasLetGo) "また何か浮かんだら、1行どうぞ" else "右下の「メモを書く」から、思いついたことを1行書いてみて",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        onRevealed()
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (saveFailed) SaveWarning(onRetrySave)
+        if (searchOpen) {
+            SearchResults(shownMemos, searchQuery, gridState, openDetail, openMenu)
+        } else if (data.memos.isEmpty()) {
+            EmptyHome(hasLetGo, onWrite)
         } else {
-            // v0.7.3：今日が暦の節目のメモがあれば、並び順には混ぜず一番上に別枠で出す
-            if (reunion != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ReunionCard(
-                        reunion = reunion,
-                        onOpen = { openDetail(reunion.memo) },
-                        onLongClick = { openMenu(reunion.memo) },
-                        onWillDo = { onReunionWillDo(reunion.memo) },
-                        onDismiss = { onReunionDismiss(reunion.memo) },
-                        attachmentFile = attachmentFile,
-                        coverEnabled = coverEnabled,
-                    )
-                }
-            }
-            // v0.20.0：提案カード（普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く）
-            if (promptMemo != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SomedayPromptCard(
-                        memo = promptMemo,
-                        now = now,
-                        onOpen = { openDetail(promptMemo) },
-                        onLongClick = { openMenu(promptMemo) },
-                        onAccept = { onSomedayPromptAnswer(promptMemo, true) },
-                        onKeep = { onSomedayPromptAnswer(promptMemo, false) },
-                    )
-                }
-            }
-            if (reminderOffer) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ReminderOfferCard(onAnswer = onReminderOfferAnswer)
-                }
-            }
-            // 選ぶものが上にあるときは、使い方の一言で割り込まない
-            if (showLongPressHint && surfacedMemos.isEmpty() && reunion == null && promptMemo == null && !reminderOffer) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        "カードを長押しすると、いつかやる・やった、を選べます。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                    )
-                }
-            }
-            // 上部：そろそろやろう（「いつかやる」のうち、忘れかけたもの・宣言中のものだけが浮かぶ）
-            if (surfacedMemos.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SectionTitle(
-                        text = "そろそろやろう",
-                        count = surfacedMemos.size,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                items(surfacedMemos, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { memo ->
-                    SurfacedCard(
-                        memo = memo,
-                        now = now,
-                        onClick = { openDetail(memo) },
-                        onLongClick = { openMenu(memo) },
-                        onWillDo = { onWillDo(memo) },
-                        onDefer = { onDefer(memo) },
-                        onComplete = { onComplete(memo) },
-                        attachmentFile = attachmentFile,
-                        coverEnabled = coverEnabled,
-                        modifier = Modifier.memoMotion(this, reduced),
-                    )
-                }
-            }
-            // 普通のメモ（新しい順）。アプリの入口は、ふつうのメモ帳として使える
-            // ほかの区分にメモがあるときは、空の見出しを残さない
-            if (gridNormalMemos.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SectionTitle(
-                        text = "メモ",
-                        count = gridNormalMemos.size,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-            if (gridNormalMemos.isEmpty()) {
-                // 検索中は、どこにも合うメモが無いときだけ一言を出す
-                if (searching && shownMemos.isEmpty()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(bottom = 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // v0.7.3：今日が暦の節目のメモがあれば、並び順には混ぜず一番上に別枠で出す
+                if (reunion != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            "「${searchQuery.trim()}」に合うメモは、ここにはありません。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 10.dp),
+                        ReunionCard(
+                            reunion = reunion,
+                            onOpen = { openDetail(reunion.memo) },
+                            onLongClick = { openMenu(reunion.memo) },
+                            onWillDo = { onReunionWillDo(reunion.memo) },
+                            onDismiss = { onReunionDismiss(reunion.memo) },
+                            attachmentFile = attachmentFile,
+                            coverEnabled = coverEnabled,
                         )
                     }
                 }
-            } else {
-                items(gridNormalMemos, key = { it.id }) { memo ->
-                    MemoGridCard(
-                        memo = memo,
-                        footer = MemoLogic.normalElapsedLabel(memo, now),
-                        onClick = { openDetail(memo) },
-                        onLongClick = { openMenu(memo) },
-                        attachmentFile = attachmentFile,
-                        coverEnabled = coverEnabled,
-                        modifier = Modifier.memoMotion(this, reduced),
-                    )
-                }
-            }
-            // いつかやる（忘却曲線順）。忘れかけたものは上の「そろそろやろう」へ浮かぶ
-            if (boxMemos.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    SectionTitle(
-                        text = "いつかやる（忘れかけたら上へ）",
-                        count = boxMemos.size,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                items(boxVisible, key = { it.id }) { memo ->
-                    MemoGridCard(
-                        memo = memo,
-                        footer = MemoLogic.dueStatusLabel(memo, now),
-                        quiet = true,
-                        onClick = { openDetail(memo) },
-                        onLongClick = { openMenu(memo) },
-                        attachmentFile = attachmentFile,
-                        coverEnabled = coverEnabled,
-                        modifier = Modifier.memoMotion(this, reduced),
-                    )
-                }
-                if (boxVisible.size < boxMemos.size || somedayExpanded) {
+                // v0.20.0：提案カード（普通のメモが1週間そのままなら「いつかやる？」と1件だけ聞く）
+                if (promptMemo != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        TextButton(onClick = { somedayExpanded = !somedayExpanded }) {
-                            Text(
-                                if (somedayExpanded) "たたむ" else "すべて見る（残り${boxMemos.size - boxVisible.size}件）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                        SomedayPromptCard(
+                            memo = promptMemo,
+                            now = now,
+                            onOpen = { openDetail(promptMemo) },
+                            onLongClick = { openMenu(promptMemo) },
+                            onAccept = { onSomedayPromptAnswer(promptMemo, true) },
+                            onKeep = { onSomedayPromptAnswer(promptMemo, false) },
+                        )
+                    }
+                }
+                if (reminderOffer) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        ReminderOfferCard(onAnswer = onReminderOfferAnswer)
+                    }
+                }
+                // 選ぶものが上にあるときは、使い方の一言で割り込まない
+                if (surfacedMemos.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionTitle(
+                            text = "そろそろやろう",
+                            count = surfacedMemos.size,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    items(surfacedMemos, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { memo ->
+                        SurfacedCard(
+                            memo = memo,
+                            now = now,
+                            onClick = { openDetail(memo) },
+                            onLongClick = { openMenu(memo) },
+                            onWillDo = { onWillDo(memo) },
+                            onDefer = { onDefer(memo) },
+                            onComplete = { onComplete(memo) },
+                            attachmentFile = attachmentFile,
+                            coverEnabled = coverEnabled,
+                            modifier = Modifier.memoMotion(this, reduced),
+                        )
+                    }
+                }
+                // 普通のメモ（新しい順）。アプリの入口は、ふつうのメモ帳として使える
+                // ほかの区分にメモがあるときは、空の見出しを残さない
+                if (gridNormalMemos.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionTitle(
+                            text = "メモ",
+                            count = gridNormalMemos.size,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    items(gridNormalMemos, key = { it.id }) { memo ->
+                        MemoGridCard(
+                            memo = memo,
+                            footer = MemoLogic.normalElapsedLabel(memo, now),
+                            onClick = { openDetail(memo) },
+                            onLongClick = { openMenu(memo) },
+                            attachmentFile = attachmentFile,
+                            coverEnabled = coverEnabled,
+                            modifier = Modifier.memoMotion(this, reduced),
+                        )
+                    }
+                }
+                // いつかやる（忘却曲線順）。忘れかけたものは上の「そろそろやろう」へ浮かぶ
+                if (boxMemos.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionTitle(
+                            text = "いつかやる",
+                            count = boxMemos.size,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(boxVisible, key = { it.id }) { memo ->
+                        MemoGridCard(
+                            memo = memo,
+                            footer = MemoLogic.dueStatusLabel(memo, now),
+                            quiet = true,
+                            onClick = { openDetail(memo) },
+                            onLongClick = { openMenu(memo) },
+                            attachmentFile = attachmentFile,
+                            coverEnabled = coverEnabled,
+                            modifier = Modifier.memoMotion(this, reduced),
+                        )
+                    }
+                    if (boxVisible.size < boxMemos.size || somedayExpanded) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            TextButton(onClick = { somedayExpanded = !somedayExpanded }) {
+                                Text(
+                                    if (somedayExpanded) "たたむ" else "すべて見る（残り${boxMemos.size - boxVisible.size}件）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-
     }
 
     // v0.6.2：長押しメニュー（M3 ボトムシート）。スワイプ廃止後の状態変更の入口
     val currentMenuMemo = menuMemo
     if (currentMenuMemo != null) {
+        DisposableEffect(Unit) {
+            onMenuVisibilityChange(true)
+            onDispose { onMenuVisibilityChange(false) }
+        }
         ModalBottomSheet(
             onDismissRequest = { menuMemo = null },
         ) {
@@ -1774,6 +1888,7 @@ fun WriteScreen(
     onDiscardNew: (Long) -> Boolean,
     onCreateWithBlock: (BlockType) -> Long,
     backHandlerEnabled: Boolean = true,
+    onRetrySave: (() -> Unit)? = null,
     attachmentFile: (Attachment) -> java.io.File? = { null },
     onImportAttachments: (Long?, String, List<Uri>) -> Unit = { _, _, _ -> },
     onRemoveAttachment: (Long, Attachment) -> Unit = { _, _ -> },
@@ -1785,7 +1900,21 @@ fun WriteScreen(
     coverEnabled: Boolean = true,
     onRerollCover: (Long) -> Unit = {},
 ) {
-    var body by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf(createdMemo?.body.orEmpty()) }
+    // IME が同じフレームに複数回入力を確定しても、親の再描画を待たず同じ下書きを更新する。
+    var inputId by remember(createdId) { mutableStateOf(createdId) }
+    fun bindDraft(id: Long?) {
+        inputId = id
+        onCreatedIdChange(id)
+    }
+    // プロセス再生成時、保存された入力と復旧した下書きの差分だけ反映する。
+    LaunchedEffect(Unit) {
+        if (createdId != null && createdMemo == null) {
+            bindDraft(if (body.isNotBlank()) onCreate(body) else null)
+        } else if (createdMemo != null && createdMemo.body != body && body.isNotBlank()) {
+            onUpdate(createdMemo.id, body)
+        }
+    }
     // v0.5.1：自動保存。最初の入力でメモを作り、以後はその場で更新する。
     // 全部消したら作りかけのメモも消す（＝実質なかったことになる）。戻る操作はそのまま確定。
     // v0.9.0：添付やブロックがあるメモは、本文が空でも消さない（添付だけのメモも成立させる）。
@@ -1816,116 +1945,103 @@ fun WriteScreen(
             Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // v0.16.0（本人指示）：メモができてカバーが付くようになったら、ヘッダー帯に切り替える
+            // 最初の文字で入力欄が動かないよう、新規では表紙をヘッダー内に収める。
             val bandMemo = createdMemo
             if (bandMemo != null && coverApplies(bandMemo, coverEnabled)) {
                 CoverHeaderBand(
                     memo = bandMemo,
-                    compact = LocalConfiguration.current.screenHeightDp < 480 || WindowInsets.isImeVisible,
+                    compact = true,
                     onReroll = { onRerollCover(bandMemo.id) },
-                    onBack = { onDismiss() },
+                    onBack = onDismiss,
+                    writing = true,
                 )
             } else {
-                PlainHeaderBar(onBack = onDismiss)
+                PlainHeaderBar(onBack = onDismiss, writing = createdMemo != null) {
+                    if (createdMemo == null) Text("自動保存", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
+            if (onRetrySave != null) SaveWarning(onRetrySave)
             Column(Modifier.widthIn(max = 760.dp).fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = { raw ->
-                        val text = raw.take(MAX_BODY_CHARS)
-                        body = text
-                        // v0.7.2（S-5）：保存する文字列と画面に出ている文字列を一致させる（trim は空判定にだけ使う）
-                        val id = createdId
-                        if (text.isNotBlank()) {
-                            if (id == null) onCreatedIdChange(onCreate(text)) else onUpdate(id, text)
-                        } else if (id != null) {
-                            val memo = createdMemo
-                            if (memo == null || (memo.attachments.isEmpty() && memo.blocks.isEmpty())) {
-                                if (onDiscardNew(id)) onCreatedIdChange(null)
-                            } else {
-                                onUpdate(id, text)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { raw ->
+                            val text = raw.take(MAX_BODY_CHARS)
+                            body = text
+                            // v0.7.2（S-5）：保存する文字列と画面に出ている文字列を一致させる（trim は空判定にだけ使う）
+                            val id = inputId
+                            if (text.isNotBlank()) {
+                                if (id == null) bindDraft(onCreate(text)) else onUpdate(id, text)
+                            } else if (id != null) {
+                                val memo = createdMemo
+                                if (memo == null || (memo.attachments.isEmpty() && memo.blocks.isEmpty())) {
+                                    if (onDiscardNew(id)) bindDraft(null)
+                                } else {
+                                    onUpdate(id, text)
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                    minLines = 4,
-                    placeholder = { Text("思いついたことを、ここに") },
-                )
-                if (body.isEmpty()) {
-                    Text(
-                        "戻ると、保存されます。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
+                        },
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                        minLines = 4,
+                        placeholder = { Text("思いついたことを、ここに") },
                     )
-                }
-                // v0.9.0：添付とブロック（メモができてから表示する）
-                val memo = createdMemo
-                if (memo != null) {
                     Spacer(Modifier.height(10.dp))
-                    // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
-                    AttachmentEditorList(
-                        memo = memo,
-                        fileFor = attachmentFile,
-                        onOpen = onOpenAttachment,
-                        onRemove = { att -> onRemoveAttachment(memo.id, att) },
-                    )
-                    BlocksSection(
-                        memo = memo,
-                        fileFor = attachmentFile,
-                        onBlocksChange = { blocks -> onBlocksChange(memo.id, blocks) },
-                        onPickPlayerMedia = { blockId ->
-                            pendingPlayerBlockId = blockId
-                            playerLauncher.launch(arrayOf("audio/*", "video/*"))
-                        },
-                        onOpenAttachment = onOpenAttachment,
-                        onNewBlockId = onNewBlockId,
-                        onAddPhoto = {
-                            photoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onAddFile = { fileLauncher.launch(arrayOf("*/*")) },
+                    val memo = createdMemo
+                    val addPhoto = {
+                        photoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    val addFile = { fileLauncher.launch(arrayOf("*/*")) }
+                    if (memo == null) {
+                        AddActionsRow(
+                            onAddPhoto = addPhoto,
+                            onAddFile = addFile,
+                            onAddBlock = { type -> bindDraft(onCreateWithBlock(type)) },
+                        )
+                    } else {
+                        // v0.16.0：サムネはヘッダー帯へ移した（CoverHeaderBand）
+                        AttachmentEditorList(
+                            memo = memo,
+                            fileFor = attachmentFile,
+                            onOpen = onOpenAttachment,
+                            onRemove = { att -> onRemoveAttachment(memo.id, att) },
+                        )
+                        BlocksSection(
+                            memo = memo,
+                            fileFor = attachmentFile,
+                            onBlocksChange = { blocks -> onBlocksChange(memo.id, blocks) },
+                            onPickPlayerMedia = { blockId ->
+                                pendingPlayerBlockId = blockId
+                                playerLauncher.launch(arrayOf("audio/*", "video/*"))
+                            },
+                            onOpenAttachment = onOpenAttachment,
+                            onNewBlockId = onNewBlockId,
+                            onAddPhoto = addPhoto,
+                            onAddFile = addFile,
+                        )
+                    }
+                }
+                // v0.7.0：残り字数の注意は、ふわっと出入りさせる（v0.7.1 U-4：減速設定時は即時）
+                val reduceMotionNote = rememberReduceMotion()
+                AnimatedVisibility(
+                    visible = body.length >= MAX_BODY_CHARS_WARN,
+                    enter = if (reduceMotionNote) EnterTransition.None
+                        else fadeIn(MotionTokens.fastFade()) + expandVertically(MotionTokens.snappy()),
+                    exit = if (reduceMotionNote) ExitTransition.None
+                        else fadeOut(MotionTokens.fastFade()) + shrinkVertically(MotionTokens.snappy()),
+                ) {
+                    Text(
+                        // v0.7.2（L-3）：上限到達は黙って切り捨てず、その旨を表示する
+                        if (body.length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - body.length}字まで書けます",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-            }
-            // v0.7.0：残り字数の注意は、ふわっと出入りさせる（v0.7.1 U-4：減速設定時は即時）
-            val reduceMotionNote = rememberReduceMotion()
-            AnimatedVisibility(
-                visible = body.length >= MAX_BODY_CHARS_WARN,
-                enter = if (reduceMotionNote) EnterTransition.None
-                    else fadeIn(MotionTokens.fastFade()) + expandVertically(MotionTokens.snappy()),
-                exit = if (reduceMotionNote) ExitTransition.None
-                    else fadeOut(MotionTokens.fastFade()) + shrinkVertically(MotionTokens.snappy()),
-            ) {
-                Text(
-                    // v0.7.2（L-3）：上限到達は黙って切り捨てず、その旨を表示する
-                    if (body.length >= MAX_BODY_CHARS) "上限の${MAX_BODY_CHARS}字です" else "あと${MAX_BODY_CHARS - body.length}字まで書けます",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            // v0.16.0（本人指示）：メモがまだ無い間も、写真／ファイル／ブロック追加は
-            // アイコンとラベルの一列で出す（メモがある間は BlocksSection 側の一列になる）
-            if (createdMemo == null) {
-                Box(Modifier.padding(bottom = 12.dp)) {
-                    AddActionsRow(
-                        onAddPhoto = {
-                            photoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onAddFile = { fileLauncher.launch(arrayOf("*/*")) },
-                        onAddBlock = { type -> onCreatedIdChange(onCreateWithBlock(type)) },
-                    )
-                }
-            }
             }
         }
     }
@@ -2007,6 +2123,7 @@ fun EditScreen(
     // v0.8.1：テスト用。true の間は操作ボタンを隠す（キーボード表示中と同じ状態を再現する）
     forceActionsHidden: Boolean = false,
     backHandlerEnabled: Boolean = true,
+    onRetrySave: (() -> Unit)? = null,
     // v0.9.0：添付とブロック
     attachmentFile: (Attachment) -> File? = { null },
     onImportAttachments: (List<Uri>) -> Unit = {},
@@ -2032,7 +2149,14 @@ fun EditScreen(
     var answer by rememberSaveable(memo.id) { mutableStateOf(memo.answer ?: "") }
     var quizAnswerRevealed by rememberSaveable(memo.id) { mutableStateOf(false) }
     val undoSaver = androidx.compose.runtime.saveable.listSaver<List<Triple<String, String, String>>, String>(
-        save = { stack -> stack.flatMap { listOf(it.first, it.second, it.third) } },
+        save = { stack ->
+            // 画面復帰用の履歴は末尾から最大32,000文字に制限する。
+            var budget = 32_000
+            stack.takeLastWhile {
+                budget -= it.first.length + it.second.length + it.third.length
+                budget >= 0
+            }.flatMap { listOf(it.first, it.second, it.third) }
+        },
         restore = { saved ->
             saved.chunked(3).mapNotNull { parts ->
                 if (parts.size == 3) Triple(parts[0], parts[1], parts[2]) else null
@@ -2078,6 +2202,13 @@ fun EditScreen(
             onEdit(b, null, null)
         }
     }
+    // 保存失敗後の再生成でも、復帰した編集を再入力せず保存できるようにする。
+    LaunchedEffect(memo.id) {
+        if (body != memo.body || question != memo.question.orEmpty() || answer != memo.answer.orEmpty()) {
+            persist(body, question, answer)
+        }
+    }
+
     fun pushHistory(field: Int) {
         val t = System.currentTimeMillis()
         if (field != lastField || t - lastPushAt > 1000) {
@@ -2153,13 +2284,14 @@ fun EditScreen(
                     )
                 }
             }
+            if (onRetrySave != null) SaveWarning(onRetrySave)
             Column(Modifier.widthIn(max = 760.dp).fillMaxSize().nestedScroll(header.connection).padding(horizontal = 20.dp)) {
             // v0.5：状態は1行に統合（日付 ・ 寝かせ具合）。西暦と「作成：」は落とした
             val dueLabel = MemoLogic.dueStatusLabel(memo, now)
             val dueEmphasis = memo.willDoAt != null || MemoLogic.isDueForReview(memo, now)
             val dateShort = SimpleDateFormat("M月d日", Locale.JAPAN).format(Date(memo.createdAt))
             val statusLine = if (memo.lowPriority) {
-                "$dateShort ・ メモ"
+                dateShort
             } else {
                 "$dateShort ・ ${dueLabel ?: "いつかやる"}"
             }
@@ -2280,15 +2412,7 @@ fun EditScreen(
                 // IME にすぐ場所を譲る。退出中に誤タップできる時間も作らない。
                 exit = ExitTransition.None,
             ) {
-                DetailActions(
-                    memo = memo,
-                    onWillDo = onWillDo,
-                    onClearWillDo = onClearWillDo,
-                    onDefer = onDefer,
-                    onComplete = onComplete,
-                    onToggleLowPriority = onToggleLowPriority,
-                    onRequestDelete = onRequestDelete,
-                )
+                DetailActions(memo, onWillDo, onDefer, onComplete, onToggleLowPriority)
             }
             }
         }
@@ -2362,115 +2486,95 @@ private fun EditMenuSheet(
 private fun DetailActions(
     memo: Memo,
     onWillDo: () -> Unit,
-    onClearWillDo: () -> Unit,
     onDefer: () -> Unit,
     onComplete: () -> Unit,
     onToggleLowPriority: (Boolean) -> Unit,
-    onRequestDelete: () -> Unit,
 ) {
-    // 通常は2列。十分に幅がある場合だけ横一列にする。
-    // v0.17.0：ラベルが2行になるボタンがあっても、同じ行の高さをそろえる
-    val buttons = mutableListOf<@Composable (Modifier) -> Unit>()
-    fun add(
-        label: String,
-        icon: ActionIconKind,
-        onClick: () -> Unit,
-        kind: UroboeButtonKind,
-        feedback: HapticFeedbackType? = null,
+    // 一覧と同じ二択にする。所属の変更や削除は上部メニューから。
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp).height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        buttons += { modifier ->
-            if (feedback == null) DetailActionButton(label, icon, onClick, kind, modifier)
-            else DetailActionButton(label, icon, onClick, kind, modifier, feedback)
+        val button = Modifier.weight(1f).fillMaxHeight()
+        if (memo.lowPriority) {
+            DetailActionButton("いつかやるへ", ActionIconKind.Bookmark, { onToggleLowPriority(false) },
+                UroboeButtonKind.Primary, button)
+            DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete,
+                UroboeButtonKind.Secondary, button, HapticFeedbackType.LongPress)
+        } else {
+            if (memo.willDoAt != null) {
+                DetailActionButton("やった", ActionIconKind.CheckCircle, onComplete,
+                    UroboeButtonKind.Primary, button, HapticFeedbackType.LongPress)
+            } else {
+                DetailActionButton("そろそろやる", ActionIconKind.ToTop, onWillDo,
+                    UroboeButtonKind.Primary, button)
+            }
+            DetailActionButton("まだやらない", ActionIconKind.Clock, onDefer, UroboeButtonKind.Neutral, button)
         }
     }
-    if (memo.lowPriority) {
-        // v0.20.0：普通のメモは「いつかやるへ」「やった」「削除する」
-        add("いつかやるへ", ActionIconKind.Bookmark, { onToggleLowPriority(false) }, UroboeButtonKind.Primary)
-        add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
-        add("削除する", ActionIconKind.Trash, onRequestDelete, UroboeButtonKind.Danger)
-    } else {
-        val declared = memo.willDoAt != null
-        if (declared) add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Primary, HapticFeedbackType.LongPress)
-        else add("そろそろやる", ActionIconKind.ToTop, onWillDo, UroboeButtonKind.Primary)
-        add("まだやらない", ActionIconKind.Clock, onDefer, UroboeButtonKind.Neutral)
-        if (declared) add("上から外す", ActionIconKind.Undo, onClearWillDo, UroboeButtonKind.Neutral)
-        add("普通のメモへ", ActionIconKind.Undo, { onToggleLowPriority(true) }, UroboeButtonKind.Neutral)
-        if (!declared) add("やった", ActionIconKind.CheckCircle, onComplete, UroboeButtonKind.Secondary, HapticFeedbackType.LongPress)
-    }
-    val perRow = if (LocalConfiguration.current.screenWidthDp >= 600 &&
-        LocalDensity.current.fontScale < LARGE_FONT_SCALE
-    ) buttons.size else 2
-    Column(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+}
+
+@Composable
+private fun EmptyHome(hasLetGo: Boolean, onWrite: () -> Unit) {
+    val config = LocalConfiguration.current
+    val title = MaterialTheme.typography.headlineSmall
+    val available = minOf(440, config.screenWidthDp - 32) - 32
+    val wrapTitle = with(LocalDensity.current) { title.fontSize.toDp().value * 11 > available }
+    Box(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        buttons.chunked(perRow).forEach { row ->
-            Row(
-                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Column(
+            Modifier.widthIn(max = 440.dp).padding(horizontal = 16.dp),
+        ) {
+            if (hasLetGo) {
+                ActionIcon(ActionIconKind.CheckCircle, MaterialTheme.colorScheme.primary, Modifier.size(40.dp))
+                Spacer(Modifier.height(16.dp))
+            }
+            Text(
+                when {
+                    hasLetGo -> "ぜんぶ手放しました"
+                    wrapTitle -> "忘れても、\nだいじょうぶ"
+                    else -> "忘れても、だいじょうぶ"
+                },
+                style = title.copy(lineBreak = LineBreak.Heading),
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (hasLetGo) "また何か浮かんだら、ここに。" else
+                    "メモはこの端末に残ります。\n「いつかやる」に入れると、3日後にまた浮かびます。",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
+            UroboeButton(
+                onClick = onWrite,
+                kind = UroboeButtonKind.Primary,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "新しいメモを書く" },
             ) {
-                row.forEach { button -> button(Modifier.weight(1f).fillMaxHeight()) }
+                Icon(Icons.Default.Edit, null)
+                Spacer(Modifier.width(8.dp))
+                Text("メモを書く")
             }
         }
     }
 }
 
-// ---------------- はじめて開いたとき ----------------
-
-/** 初回は書いてみるところまで連れていく。使い方の再表示は、読んで閉じるだけ。 */
-enum class OnboardingMode { FirstLaunch, Replay }
-
 @Composable
-fun OnboardingScreen(
-    mode: OnboardingMode,
-    onWrite: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val haptic = LocalHapticFeedback.current
+fun GuideScreen(onDismiss: () -> Unit) {
     BackHandler { onDismiss() }
-    val startWriting = mode == OnboardingMode.FirstLaunch
-
-    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize()) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(28.dp),
-            verticalArrangement = Arrangement.Center,
+            Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Icon(Icons.Default.Edit, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(28.dp))
-            Text("忘れても、だいじょうぶ", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "思いついたことを1行書いたら、忘れてください。勝手には消えません。",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "「いつかやる」に預けたメモは、忘れかけた頃に浮かびます。やるか、まだやらないかは、そのとき選べます。",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "アプリを消すと、メモも消えます。別のスマホへ移すときは、右上の「メニュー」から書き出してください。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(28.dp))
-            UroboeButton(
-                kind = UroboeButtonKind.Primary,
-                onClick = {
-                    haptic.performHapticFeedback(
-                        if (startWriting) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove,
-                    )
-                    if (startWriting) onWrite() else onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (startWriting) "書いてみる" else "とじる") }
+            Text("メモの使い方", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            Text("書いたメモは自動で保存されます。写真やファイル、チェックリストなどの部品も追加できます。")
+            Text("あとで思い出したいメモは、開くか長押しして「いつかやるへ」。最初は3日後に一覧の上に浮かびます。")
+            Text("「そろそろやる」で上に残し、「まだやらない」でまた後に。「やった」で一覧から消え、直後なら元に戻せます。")
+            Text("表紙の色や模様は、メモを開いたときのメニューから変えられます。")
+            UroboeButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("とじる") }
         }
     }
 }

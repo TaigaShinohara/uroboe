@@ -42,6 +42,23 @@ object Reminder {
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
+    internal fun canDeliver(context: Context): Boolean {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    internal fun settingsIntent(context: Context): Intent {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelBlocked = manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        return Intent(if (channelBlocked) android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+            else android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (channelBlocked) putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+        }
+    }
+
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, enabled).apply()
         if (enabled) schedule(context) else cancel(context)
@@ -94,7 +111,7 @@ object Reminder {
         val lastAt = prefs.getLong(KEY_LAST_AT, 0L).takeIf { it <= now } ?: 0L
         if (!shouldNotify(store.data.value.memos, now, today, prefs.getString(KEY_LAST_DATE, null), lastAt)) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (!manager.areNotificationsEnabled()) return
+        if (!canDeliver(context)) return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "そろそろやろうのお知らせ", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "新しく浮かんだメモがある日の夕方に、1日1回まで静かにお知らせします"
